@@ -1,0 +1,31 @@
+{
+  "name": "space-game",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node --watch src/server/main.ts --dev",
+    "build": "vite build",
+    "start": "node src/server/main.ts",
+    "lan": "vite build && node src/server/main.ts --lan",
+    "test": "node --test \"tests/**/*.test.ts\"",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.sim.json",
+    "format": "prettier --write ."
+  },
+  "dependencies": {
+    "@fontsource/b612-mono": "^6.0.0",
+    "three": "^0.188.0",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/three": "^0.188.0",
+    "@types/ws": "^8.18.2",
+    "prettier": "^3.0.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

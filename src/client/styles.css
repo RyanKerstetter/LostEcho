@@ -1,0 +1,1050 @@
+/* The look of cockpit displays: true black, thin straight lines, one plain fixed-width typeface (B612 Mono, which Airbus had
+   made for reading on cockpit screens), and a few strong colours that always mean the same thing. See ui/colors.ts. */
+
+:root {
+  --black: #000000;
+  --white: #ffffff;
+  --grey: #949ca1;
+  --line: #4a5258;
+  --green: #00f050;
+  --cyan: #00e5ff;
+  --purple: #d774ff;
+  --yellow: #ffe600;
+  --red: #ff4136;
+  --blue: #5b95ff;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  border-radius: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body,
+#app,
+.page {
+  height: 100%;
+}
+
+body {
+  overflow: hidden;
+  background: var(--black);
+  color: var(--white);
+  font:
+    14px/1.25 'B612 Mono',
+    monospace;
+  text-transform: uppercase;
+  /* Smooth letter edges in shades of the text's own colour, without the coloured fringes Windows adds. */
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+  user-select: none;
+}
+
+h1,
+h2,
+h3,
+b,
+strong {
+  font: inherit;
+}
+
+ul,
+ol {
+  padding: 0;
+  list-style: none;
+}
+
+[data-color='white'] {
+  --tone: var(--white);
+}
+[data-color='grey'] {
+  --tone: var(--grey);
+}
+[data-color='green'] {
+  --tone: var(--green);
+}
+[data-color='cyan'] {
+  --tone: var(--cyan);
+}
+[data-color='purple'] {
+  --tone: var(--purple);
+}
+[data-color='yellow'] {
+  --tone: var(--yellow);
+}
+[data-color='red'] {
+  --tone: var(--red);
+}
+[data-color='blue'] {
+  --tone: var(--blue);
+}
+
+[data-color] {
+  color: var(--tone);
+}
+
+/* Keys */
+
+button {
+  font: inherit;
+  text-transform: inherit;
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+}
+
+.key {
+  min-height: 1.9em;
+  padding: 0.15em 0.5em;
+  border: 1px solid var(--tone);
+  color: var(--tone);
+  white-space: nowrap;
+}
+
+.key:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--tone) 25%, black);
+}
+
+.key.lit {
+  background: var(--tone);
+  color: var(--black);
+}
+
+.key.lit:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--tone) 80%, white);
+}
+
+.key:disabled {
+  border-color: var(--line);
+  color: var(--grey);
+  background: none;
+  cursor: default;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--white);
+  outline-offset: 1px;
+}
+
+.keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4em 0.9em;
+  padding: 0.45em 0.5em;
+  border-top: 1px solid var(--line);
+}
+
+.group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35em;
+}
+
+.group output {
+  min-width: 5.2em;
+  text-align: center;
+  color: var(--purple);
+  white-space: nowrap;
+}
+
+/* The eight screens */
+
+.cockpit {
+  display: grid;
+  grid-template: repeat(2, minmax(0, 1fr)) / repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  height: 100%;
+  padding: 3px;
+}
+
+.screen {
+  container-type: size;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  min-width: 0;
+  border: 1px solid var(--line);
+}
+
+.at-0 {
+  grid-area: 1 / 1;
+}
+.at-1 {
+  grid-area: 1 / 2;
+}
+.at-2 {
+  grid-area: 1 / 3;
+}
+.at-3 {
+  grid-area: 1 / 4;
+}
+.at-4 {
+  grid-area: 2 / 1;
+}
+.at-5 {
+  grid-area: 2 / 2;
+}
+.at-6 {
+  grid-area: 2 / 3;
+}
+.at-7 {
+  grid-area: 2 / 4;
+}
+.at-left {
+  grid-area: 1 / 1 / 3 / 3;
+}
+.at-right {
+  grid-area: 1 / 3 / 3 / 5;
+}
+
+.screen > header,
+.screen > .body {
+  font-size: clamp(10px, min(2.75cqw, 3.1cqh), 14px);
+}
+
+.screen > header {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  padding: 0.25em;
+  border-bottom: 1px solid var(--line);
+}
+
+.screen > header h2 {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.ship-tag {
+  color: var(--green);
+  white-space: nowrap;
+}
+
+.key.size {
+  min-width: 2.2em;
+  padding: 0;
+  font-weight: 700;
+}
+
+.body {
+  position: relative;
+  min-height: 0;
+}
+
+.body > :first-child {
+  height: 100%;
+}
+
+/* The menu page: a square key for every panel, as large as fits. */
+.menu {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 0.6em;
+  min-height: 0;
+  padding: 0.6em;
+  font-size: clamp(12px, min(5cqw, 6cqh), 26px);
+}
+
+.menu .key {
+  min-width: 0;
+  padding: 0;
+}
+
+/* Flight */
+
+.flight {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.outside {
+  position: relative;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.outside .view,
+.outside .overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.modes {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  display: flex;
+  translate: -50%;
+  background: var(--black);
+  border: solid var(--line);
+  border-width: 0 1px 1px;
+  pointer-events: none;
+}
+
+.modes > div {
+  display: grid;
+  min-width: 8.6em;
+  padding: 0.2em 0.5em;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.modes > div + div {
+  border-left: 1px solid var(--line);
+}
+
+.modes > div:last-child {
+  min-width: 11em;
+}
+
+.modes span {
+  color: var(--white);
+}
+
+.messages {
+  position: absolute;
+  bottom: 0.6em;
+  left: 0.6em;
+  pointer-events: none;
+}
+
+.messages li {
+  width: fit-content;
+  padding: 0.05em 0.35em;
+  background: var(--black);
+}
+
+/* Radar */
+
+.radar {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.map-box {
+  position: relative;
+  overflow: hidden;
+}
+
+.map {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.map.placing {
+  cursor: crosshair;
+}
+
+.map.movable {
+  cursor: grab;
+}
+
+.score {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
+  gap: 1em;
+  align-items: center;
+  padding: 0.25em 0.6em;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+
+.score > div {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+}
+
+.score .bar {
+  flex: 1;
+}
+
+.radar .wide {
+  min-width: 9.5em;
+}
+
+/* What is known about whatever was picked on the map. */
+.details {
+  position: absolute;
+  top: 0.4em;
+  left: 0.4em;
+  display: grid;
+  gap: 0.4em;
+  max-width: calc(100% - 0.8em);
+  padding: 0.4em 0.5em;
+  background: var(--black);
+  border: 1px solid var(--white);
+}
+
+.details header {
+  display: flex;
+  align-items: center;
+  gap: 0.9em;
+}
+
+.details header .key {
+  min-height: 0;
+  margin-left: auto;
+  padding: 0 0.45em;
+}
+
+.checklist {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.checklist li::before {
+  content: '';
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  margin-right: 0.5em;
+  border: 1px solid currentColor;
+}
+
+.checklist .checked::before {
+  background: currentColor;
+}
+
+.readings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(max-content, 1fr));
+  gap: 0.1em 1.2em;
+}
+
+.readings div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6em;
+  white-space: nowrap;
+}
+
+.readings dt {
+  color: var(--grey);
+}
+
+.readings dd {
+  margin: 0;
+}
+
+/* Autopilot */
+
+.autopilot {
+  display: grid;
+  align-content: start;
+  gap: 0.3em;
+  overflow: auto;
+}
+
+.autopilot section:not(.title) {
+  display: grid;
+  gap: 0.45em;
+  padding: 0.45em 0.6em;
+}
+
+.autopilot .title:is(section) {
+  padding: 0.45em 0.6em;
+}
+
+.autopilot section + section {
+  border-top: 1px solid var(--line);
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  white-space: nowrap;
+}
+
+.title output {
+  flex: 1;
+}
+
+.autopilot h3 {
+  min-width: 2.2em;
+  color: var(--grey);
+}
+
+.settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35em 1em;
+}
+
+.settings label {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+
+.settings > .key {
+  min-width: 7.6em;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+}
+
+.stepper output {
+  min-width: 5.4em;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.stepper .key {
+  min-width: 1.9em;
+  padding: 0;
+}
+
+/* Thrusters */
+
+.thrusters {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.summary {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-bottom: 1px solid var(--line);
+}
+
+.summary > div {
+  display: grid;
+  padding: 0.35em 0.6em;
+}
+
+.summary > div + div {
+  border-left: 1px solid var(--line);
+}
+
+.summary output {
+  font-size: 1.35em;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  min-height: 0;
+}
+
+.column {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) repeat(5, auto);
+  justify-items: center;
+  gap: 0.2em;
+  min-width: 0;
+  padding: 0.4em 0.3em;
+  text-align: center;
+}
+
+.column + .column {
+  border-left: 1px solid var(--line);
+}
+
+.column output {
+  font-size: 1.35em;
+}
+
+.column .key {
+  justify-self: stretch;
+  min-height: 2.3em;
+}
+
+/* Room for a two-word fault, so that the keys below don't move when one appears. */
+.column .status {
+  display: grid;
+  align-items: center;
+  min-height: 2.5em;
+}
+
+.column .unit {
+  color: var(--white);
+}
+
+/* A bar with a scale: --fill goes from 0 to 1. */
+.bar {
+  position: relative;
+  width: 2.2em;
+  height: 100%;
+  border: 1px solid var(--white);
+}
+
+.bar i {
+  position: absolute;
+  inset: auto 0 0;
+  height: calc(var(--fill, 0) * 100%);
+  background: var(--tone);
+}
+
+.bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(to top, transparent 0 calc(10% - 1px), var(--black) calc(10% - 1px) 10%);
+}
+
+.bar.flat {
+  width: 100%;
+  height: 0.7em;
+}
+
+.bar.flat i {
+  inset: 0 auto 0 0;
+  width: calc(var(--fill, 0) * 100%);
+  height: auto;
+}
+
+.bar.flat::after {
+  background: repeating-linear-gradient(to right, transparent 0 calc(10% - 1px), var(--black) calc(10% - 1px) 10%);
+}
+
+/* Weapons */
+
+.weapons {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: auto;
+}
+
+.switches li {
+  display: grid;
+  grid-template-columns: 6em 1fr auto;
+  align-items: center;
+  gap: 0.9em;
+  padding: 0.35em 0.6em;
+  white-space: nowrap;
+}
+
+.switches label {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+
+.switches .key {
+  min-height: 2.3em;
+}
+
+.guns {
+  display: grid;
+  grid-auto-rows: minmax(1.6em, 1fr);
+  border-top: 1px solid var(--line);
+}
+
+.guns li {
+  display: grid;
+  grid-template-columns: 1fr auto 4em;
+  align-items: center;
+  gap: 0 1.2em;
+  padding: 0 0.6em;
+}
+
+.guns li + li {
+  border-top: 1px solid var(--line);
+}
+
+.guns output {
+  text-align: right;
+}
+
+/* Feedback */
+
+.feedback {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 0.8fr) minmax(0, 1fr);
+}
+
+.feedback .title {
+  grid-column: 1 / -1;
+  padding: 0.3em 0.6em;
+  border-bottom: 1px solid var(--line);
+}
+
+.feedback .title output {
+  text-align: right;
+}
+
+.log {
+  overflow: auto;
+  border-left: 1px solid var(--line);
+}
+
+.log li {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  gap: 0 0.7em;
+  padding: 0.25em 0.5em;
+  border-bottom: 1px solid var(--line);
+}
+
+.log li > :nth-child(-n + 2) {
+  color: var(--grey);
+}
+
+.log li > :last-child {
+  grid-column: 1 / -1;
+}
+
+/* Coolant and electrical */
+
+.coolant {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+}
+
+.electrical {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.loops,
+.supply {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  border-bottom: 1px solid var(--line);
+}
+
+.loops li,
+.supply li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.1em;
+  padding: 0.3em 0.6em 0.4em;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.loops li + li,
+.supply li + li {
+  border-left: 1px solid var(--line);
+}
+
+.loops p {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6em;
+}
+
+.loops .bar {
+  margin: 0.15em 0 0.2em;
+}
+
+.scroll {
+  overflow: auto;
+}
+
+table {
+  width: 100%;
+  height: 100%;
+  border-collapse: collapse;
+  line-height: 1.1;
+}
+
+th {
+  position: sticky;
+  top: 0;
+  background: var(--black);
+  color: var(--grey);
+  font-weight: inherit;
+}
+
+th,
+td {
+  padding: 0 0.45em;
+  text-align: right;
+  white-space: nowrap;
+}
+
+th:first-child,
+td:first-child {
+  padding-left: 0.6em;
+  text-align: left;
+}
+
+th:last-child,
+td:last-child {
+  padding-right: 0.6em;
+}
+
+tbody tr:hover {
+  background: color-mix(in srgb, var(--cyan) 14%, black);
+}
+
+.electrical td:nth-child(4),
+.electrical th:nth-child(4) {
+  width: 100%;
+  text-align: left;
+}
+
+.electrical td .key {
+  min-width: 4em;
+  min-height: 0;
+  padding: 0 0.3em;
+}
+
+.hull {
+  padding: 0.3em 0.6em;
+  border-top: 1px solid var(--line);
+}
+
+/* Damage */
+
+.damage {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr) auto;
+}
+
+.plan-box {
+  position: relative;
+}
+
+.plan {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.damage .list {
+  display: grid;
+  grid-area: 1 / 2 / 3 / 3;
+  border-left: 1px solid var(--line);
+  grid-auto-rows: minmax(1.15em, 1fr);
+  overflow: auto;
+}
+
+.damage .list button {
+  display: grid;
+  grid-template-columns: 14ch 4ch 6ch;
+  gap: 0.6em;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 0.5em;
+  line-height: 1.1;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.damage .list button > :first-child {
+  overflow: hidden;
+  text-align: left;
+}
+
+.damage .list button:hover {
+  background: color-mix(in srgb, var(--cyan) 25%, black);
+}
+
+.damage .list .picked {
+  box-shadow: inset 0 0 0 1px var(--white);
+}
+
+.detail {
+  padding: 0.35em 0.6em;
+  border-top: 1px solid var(--line);
+}
+
+.detail {
+  height: 6em;
+  overflow: auto;
+}
+
+.damage .keys {
+  grid-column: 1 / -1;
+}
+
+/* Too narrow for the plan and the list side by side: the list matters more. */
+@container (max-width: 300px) {
+  .damage {
+    grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr);
+  }
+
+  .damage .plan-box {
+    display: none;
+  }
+
+  .damage .list {
+    grid-area: 1 / 1;
+    border-left: 0;
+  }
+}
+
+/* Ships */
+
+.ships {
+  display: grid;
+  grid-auto-rows: minmax(0, 1fr);
+}
+
+.ships button {
+  display: grid;
+  grid-template: 1fr 1fr / 2.6em 1.15fr 1fr 1fr 1fr;
+  align-items: center;
+  gap: 0 0.7em;
+  padding: 0.4em 0.6em;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.ships button + button {
+  border-top: 1px solid var(--line);
+}
+
+.ships b {
+  grid-row: 1 / 3;
+  font-size: 2.1em;
+  color: var(--cyan);
+}
+
+.ships .name {
+  grid-column: 2 / 3;
+}
+
+.ships .doing {
+  grid-column: 3 / -1;
+  grid-row: 1;
+  overflow: hidden;
+  text-align: right;
+}
+
+.ships .cell {
+  display: grid;
+  overflow: hidden;
+}
+
+.ships .cell:nth-of-type(3) {
+  grid-column: 2;
+}
+
+.ships small {
+  font-size: 0.85em;
+  color: var(--grey);
+}
+
+.ships button:hover {
+  background: color-mix(in srgb, var(--cyan) 18%, black);
+}
+
+.ships .piloted {
+  box-shadow: inset 4px 0 0 var(--green);
+}
+
+.ships .piloted b {
+  color: var(--green);
+}
+
+/* Before the match */
+
+.front {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  overflow: auto;
+  padding: 1rem;
+}
+
+.front-box {
+  display: grid;
+  gap: 1.2rem;
+  width: min(40rem, 100%);
+  padding: 2rem;
+  border: 1px solid var(--line);
+}
+
+.front h1 {
+  font-size: 1.9rem;
+}
+
+.front .key {
+  min-height: 2.6rem;
+  padding: 0.3rem 1rem;
+}
+
+.front .big {
+  min-height: 3.4rem;
+  font-size: 1.1rem;
+}
+
+.front form,
+.front .actions {
+  display: flex;
+  gap: 0.6rem;
+}
+
+.front .actions .big,
+.front input {
+  flex: 1;
+}
+
+.front input {
+  min-width: 0;
+  padding: 0 0.8rem;
+  font: inherit;
+  text-transform: uppercase;
+  color: var(--green);
+  background: var(--black);
+  border: 1px solid var(--white);
+}
+
+.front input::placeholder {
+  color: var(--grey);
+}
+
+.lobby-code {
+  color: var(--green);
+}
+
+.seats li {
+  display: grid;
+  grid-template-columns: 6rem 4rem 1fr;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.seats li > :last-child {
+  text-align: right;
+}
+
+.seats .you {
+  color: var(--green);
+}
+
+.offline,
+.ending {
+  position: fixed;
+  z-index: 10;
+  left: 50%;
+  translate: -50%;
+  padding: 0.7rem 1.2rem;
+  background: var(--black);
+  border: 1px solid currentColor;
+}
+
+.offline {
+  top: 3.2rem;
+  color: var(--red);
+}
+
+.ending {
+  top: 40%;
+  font-size: 1.3rem;
+}
