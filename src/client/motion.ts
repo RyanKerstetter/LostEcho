@@ -7,7 +7,10 @@ import {
   type Quat,
   toRotationVector,
 } from '../sim/math/quat.ts'
-import { addScaled, scale, sub, type Vec3, vec3 } from '../sim/math/vec3.ts'
+import type { Fix } from '../sim/computer/picture.ts'
+import { motionNow } from '../sim/computer/solution.ts'
+import type { Motion as FreeMotion } from '../sim/math/motion.ts'
+import { addScaled, distance, scale, sub, type Vec3, vec3, ZERO } from '../sim/math/vec3.ts'
 import type { Ship } from '../sim/ship.ts'
 
 type Moving = Pick<Ship, 'position' | 'velocity' | 'acceleration' | 'orientation' | 'angularVelocity'> & {
@@ -69,3 +72,46 @@ export function createMotion() {
 }
 
 export type Motion = ReturnType<typeof createMotion>
+
+/** A correction is blended in over about this long: quickly while a lock radar measures several times a second. */
+const GLIDES_S = { locked: 0.25, unlocked: 0.8 }
+/** Something this far from where it was thought to be isn't moved there bit by bit. */
+const TOO_FAR_M = 3000
+
+/**
+ * Where the computer thinks that something is. Every new measurement corrects that a little, for a ship that burns by up to a
+ * hundred metres with each sweep. That is not how the ship moves, so instead of jumping it glides to where it should be.
+ */
+export function createGlide() {
+  let latest: Pick<Fix, 'at' | 'position' | 'velocity' | 'acceleration'> | null = null
+  let slip = { position: ZERO, velocity: ZERO }
+  let [slipTime, lasts] = [0, 1]
+
+  const at = (time: number): FreeMotion | null => {
+    if (!latest) return null
+    const now = motionNow(latest, Math.min(time, latest.at + LONGEST_GUESS_S))
+    const left = Math.exp(-Math.max(0, time - slipTime) / lasts)
+    return {
+      ...now,
+      position: addScaled(now.position, slip.position, left),
+      velocity: addScaled(now.velocity, slip.velocity, left),
+    }
+  }
+
+  return {
+    at,
+    update(fix: NonNullable<typeof latest>, isLocked: boolean, time: number): void {
+      const shown = at(time)
+      latest = fix
+      const next = motionNow(fix, time)
+      const isNear = shown !== null && distance(shown.position, next.position) < TOO_FAR_M
+      slip = isNear
+        ? { position: sub(shown.position, next.position), velocity: sub(shown.velocity, next.velocity) }
+        : { position: ZERO, velocity: ZERO }
+      slipTime = time
+      lasts = isLocked ? GLIDES_S.locked : GLIDES_S.unlocked
+    },
+  }
+}
+
+export type Glide = ReturnType<typeof createGlide>

@@ -1,13 +1,22 @@
 import * as THREE from 'three'
+import type { GunKind } from '../../sim/components/kinds.ts'
 import type { Game } from '../game.ts'
 import type { Pose } from '../motion.ts'
-import { glowTexture } from './shipModel.ts'
+import { glowTexture } from './shapes.ts'
 
 /** A shell is drawn as the line it covers in this time, the way a camera would catch it. */
 const EXPOSURE_S = 0.035
 const MOST_SHELLS = 1500
 
+/** How thick the streak of a round is, in metres, and how bright it is. */
+const LOOKS: Record<GunKind, { widthM: number; brightness: number }> = {
+  autocannon: { widthM: 0.16, brightness: 1 },
+  ciws: { widthM: 0.07, brightness: 0.6 },
+  railgun: { widthM: 0.4, brightness: 1.6 },
+}
 const OWN = new THREE.Color(1, 0.82, 0.45)
+/** A slug is so hot that it shines blue. */
+const OWN_SLUG = new THREE.Color(0.62, 0.8, 1)
 const ENEMY = new THREE.Color(1, 0.24, 0.14)
 
 /** The angle that one pixel covers, in radians. */
@@ -62,14 +71,15 @@ export function createTracers() {
         const exposure = Math.min(EXPOSURE_S, flown)
         back.set(pose.velocity.x - v.x, pose.velocity.y - v.y, pose.velocity.z - v.z).multiplyScalar(exposure)
         const range = head.distanceTo(camera.position)
-        const width = Math.max(shell.weapon === 'autocannon' ? 0.16 : 0.07, range * pixel * 1.5)
+        const look = LOOKS[shell.weapon]
+        const width = Math.max(look.widthM, range * pixel * 1.5)
         side
           .copy(camera.position)
           .sub(head)
           .cross(back)
           .setLength(width / 2)
-        const color = shell.own ? OWN : ENEMY
-        const brightness = Math.max(0.35, 1 - range / 9000) * (shell.weapon === 'autocannon' ? 1 : 0.6)
+        const color = !shell.own ? ENEMY : shell.weapon === 'railgun' ? OWN_SLUG : OWN
+        const brightness = Math.max(0.35, 1 - range / 9000) * look.brightness
         for (let j = 0; j < 4; j++) {
           const sideways = j % 2 === 0 ? 1 : -1
           const along = j < 2 ? 0 : 1

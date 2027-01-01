@@ -24,6 +24,9 @@ export interface Contact extends Classification {
   } | null
   /** A dead ship. */
   wrecked: boolean
+  station: boolean
+  /** The bulletin that says what it is. */
+  bulletinId: number | null
   bearings: {
     /** Number of the ship that noticed it. */
     ship: number
@@ -33,7 +36,9 @@ export interface Contact extends Classification {
     errorRad: number
     time: number
   }[]
+  /** The size of its echo, and the typical error of that. */
   crossSectionM2: number | null
+  crossSectionErrorM2: number | null
 }
 
 /** Builds each field by name, so that nothing added to a track can reach the players by accident. */
@@ -64,6 +69,8 @@ export function toContact(track: Track, ships: readonly Ship[], now: number): Co
     },
     lock: lock && { ships: [...lock.echoes.keys()].map(numberOf).sort(), steady: lock.settled },
     wrecked: track.wrecked,
+    station: track.station,
+    bulletinId: track.bulletinId,
     bearings: track.bearings.map((bearing) => ({
       ship: numberOf(bearing.shipId),
       sensor: bearing.sensor,
@@ -73,5 +80,6 @@ export function toContact(track: Track, ships: readonly Ship[], now: number): Co
       time: bearing.time,
     })),
     crossSectionM2: echo?.crossSectionM2 ?? null,
+    crossSectionErrorM2: echo?.errorM2 ?? null,
   }
 }

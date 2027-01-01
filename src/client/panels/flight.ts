@@ -1,7 +1,7 @@
-import { FORWARD, fromAxisAngle, multiply, normalizeQuat, type Quat, rotate } from '../../sim/math/quat.ts'
+import { FORWARD, type Quat, rotate } from '../../sim/math/quat.ts'
 import { length } from '../../sim/math/vec3.ts'
 import { G0 } from '../../sim/physics.ts'
-import type { Pointing } from '../../sim/ship.ts'
+import { componentsOf, isStation, type Pointing } from '../../sim/ship.ts'
 import { drawHud } from '../flight/hud.ts'
 import { findMessages, type Message } from '../flight/messages.ts'
 import { createFlightScene } from '../flight/scene.ts'
@@ -10,6 +10,8 @@ import type { Game } from '../game.ts'
 import { findTarget } from '../targeting.ts'
 import { createCanvas } from '../ui/canvas.ts'
 import { h, key, setColor, setText } from '../ui/dom.ts'
+import { speedText } from '../ui/format.ts'
+import { fuelOf } from '../ui/fuel.ts'
 import { AUTOPILOT_TEXT, PHASE_TEXT } from './autopilot.ts'
 import type { Panel } from './panel.ts'
 import { createScore } from './score.ts'
@@ -17,7 +19,6 @@ import { createScore } from './score.ts'
 /** How far the ship turns with the mouse, and how much faster the view does when it turns alone. */
 const RADIANS_PER_PIXEL = 0.0026
 const LOOKS_FASTER = 1.6
-const ROLL_PER_NOTCH = Math.PI / 18
 /** Send the pointing order this often at most while dragging. */
 const SEND_EVERY_MS = 50
 
@@ -30,8 +31,10 @@ const FACING_TEXT: Record<Pointing, string> = {
   retrograde: 'BACKWARD',
   waypoint: 'WAYPOINT',
   target: 'TARGET',
+  rock: 'ROCK',
+  sun: 'SUN',
 }
-/** The view outside. Left drag looks around, right drag turns the ship along with the view, and the wheel rolls the ship. */
+/** The view outside. Left drag looks around, and right drag turns the ship along with the view. */
 export function createFlightPanel(game: Game): Panel {
   const scene = createFlightScene(game)
   const overlay = createCanvas('overlay')
@@ -42,17 +45,13 @@ export function createFlightPanel(game: Game): Panel {
 
   const modes = {
     thrust: h('output'),
+    deltaV: h('output'),
     facing: h('output'),
     autopilot: h('output'),
   }
   const cell = (title: string, value: HTMLElement) => h('div', {}, h('span', { text: title }), value)
-  const modeBoxes = h(
-    'div',
-    { class: 'modes' },
-    cell('THRUST', modes.thrust),
-    cell('FACING', modes.facing),
-    cell('AUTOPILOT', modes.autopilot),
-  )
+  const flying = [cell('THRUST', modes.thrust), cell('ΔV', modes.deltaV), cell('AUTOPILOT', modes.autopilot)]
+  const modeBoxes = h('div', { class: 'modes' }, flying[0], flying[1], cell('FACING', modes.facing), flying[2])
   const score = createScore(game)
   const messages = h('ol', { class: 'messages' })
   const outside = h('div', { class: 'outside' }, scene.canvas, overlay.element, modeBoxes, messages)
@@ -64,6 +63,8 @@ export function createFlightPanel(game: Game): Panel {
     retrograde: facingKey('retrograde'),
     waypoint: facingKey('waypoint'),
     target: facingKey('target'),
+    rock: facingKey('rock'),
+    sun: facingKey('sun'),
   }
   const lookAtTarget = key('TARGET', () => (game.lookAt = findTarget(game)?.direction ?? null))
   const element = h(
@@ -120,15 +121,6 @@ export function createFlightPanel(game: Game): Panel {
   outside.addEventListener('pointerup', endDrag)
   outside.addEventListener('pointercancel', endDrag)
   outside.addEventListener('dblclick', lookAhead)
-  outside.addEventListener(
-    'wheel',
-    (event) => {
-      event.preventDefault()
-      const notches = Math.max(-3, Math.min(3, event.deltaY / (event.deltaMode === 1 ? 3 : 100)))
-      turnTo(normalizeQuat(multiply(commandedNow(), fromAxisAngle(FORWARD, notches * ROLL_PER_NOTCH))))
-    },
-    { passive: false },
-  )
 
   let grown = false
   let lastDraw = performance.now()
@@ -145,17 +137,27 @@ export function createFlightPanel(game: Game): Panel {
       const target = findTarget(game)
       setText(modes.thrust, `${(length(ship.acceleration) / G0).toFixed(1)} G`)
       setColor(modes.thrust, length(ship.acceleration) > 0 ? 'green' : 'white')
+      const { deltaVMps } = fuelOf(ship)
+      setText(modes.deltaV, speedText(deltaVMps))
+      setColor(modes.deltaV, deltaVMps < length(ship.velocity) ? 'red' : 'white')
       setText(modes.facing, nav.autopilot === 'off' ? FACING_TEXT[nav.pointing] : 'AUTO')
       setText(modes.autopilot, `${AUTOPILOT_TEXT[nav.autopilot]} ${PHASE_TEXT[nav.phase]}`.trim())
       setColor(modes.autopilot, nav.autopilot === 'off' ? 'white' : 'green')
       setColor(modes.facing, 'green')
+      const needed = { waypoint: nav.waypoint, target: target?.direction, rock: ship.mining }
       for (const [mode, item] of Object.entries(facing)) {
-        const possible = mode === 'waypoint' ? nav.waypoint : mode === 'target' ? target?.direction : true
+        const possible = mode in needed ? needed[mode as keyof typeof needed] : true
         item.set({
           lit: nav.autopilot === 'off' && nav.pointing === mode,
           disabled: ship.destroyed || !possible,
         })
       }
+      // A station doesn't go anywhere.
+      const isFixed = isStation(ship)
+      for (const element of flying) element.hidden = isFixed
+      facing.prograde.element.hidden = facing.retrograde.element.hidden = isFixed
+      facing.rock.element.hidden = componentsOf(ship, 'miningLaser').length === 0
+      facing.sun.element.hidden = componentsOf(ship, 'solarPanel').length === 0
       lookAtTarget.set({ disabled: !target?.direction })
       score.update()
       showMessages(messages, findMessages(game))
@@ -181,7 +183,9 @@ export function createFlightPanel(game: Game): Panel {
       view.step(dt)
       scene.draw(pose, view.orientation(), target?.direction ?? null, width, height, dt)
       const drawing = overlay.begin()
-      if (drawing) drawHud(drawing, { game, pose, commanded: commandedNow(), target, camera: scene.camera, small })
+      const messagesPx = messages.children.length > 0 ? messages.offsetHeight : 0
+      if (drawing)
+        drawHud(drawing, { game, pose, commanded: commandedNow(), target, camera: scene.camera, small, messagesPx })
     },
 
     dispose() {

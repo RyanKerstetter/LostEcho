@@ -1,6 +1,7 @@
 import type { Component } from '../../sim/components/kinds.ts'
-import { componentsOf, designOf, findComponent, type Ship } from '../../sim/ship.ts'
-import { pipeFor, pumpFlow } from '../../sim/systems/coolant.ts'
+import { componentsOf, findComponent, type Ship } from '../../sim/ship.ts'
+import type { CoolantLine } from '../../sim/ships/blueprint.ts'
+import { canTurn, isLeaking, isOpen, pipeFor, pumpFlow, tankOf, valveOf } from '../../sim/systems/coolant.ts'
 import { heatFlow } from '../../sim/systems/heat.ts'
 import { coolantTrouble } from '../flight/messages.ts'
 import type { Game } from '../game.ts'
@@ -30,44 +31,63 @@ export function loopsOf(ship: Ship): Loop[] {
   return loops
 }
 
-/** Where the heat goes: from each component into the water, on to the radiators, and whatever is left into the hull. */
+/** Whether water runs through a line, and if not, why. */
+export function lineState(ship: Ship, line: CoolantLine): [string, ColorName] {
+  const regulator = valveOf(ship, line)
+  if (regulator && regulator.block.integrity <= 0) return ['LOST', 'grey']
+  if (regulator && !regulator.valve.open) return regulator.valve.tripped ? ['TRIPPED', 'red'] : ['SHUT', 'cyan']
+  const tank = tankOf(ship, line)
+  if (!tank || tank.integrity <= 0 || tank.state.waterKg <= 0) return ['DRY', 'red']
+  if (pumpFlow(tank) === 0) return ['NO FLOW', 'red']
+  return isLeaking(ship, line) ? ['LEAK', 'yellow'] : ['OPEN', 'green']
+}
+
+/**
+ * The tanks, a key for the regulator of each line, and where the heat goes: from each component into the water, on to the
+ * radiators, and whatever is left into the hull.
+ */
 export function createCoolantPanel(game: Game): Panel {
-  const { slots } = designOf(game.piloted)
-  const loops = componentsOf(game.piloted, 'coolant').map((tank) => {
+  const { lines } = game.piloted.design
+  const tanks = componentsOf(game.piloted, 'coolant').map((tank) => {
     const [state, water, temperature, taken, given] = Array.from({ length: 5 }, () => h('output'))
     const bar = h('div', { class: 'bar flat' }, h('i'))
+    const own = lines
+      .filter((line) => line.tank === tank.slot)
+      .map((line) => {
+        const words = h('small')
+        const item = key('', () =>
+          game.order({ type: 'valve', line: line.id, open: !valveOf(game.piloted, line)?.valve.open }),
+        )
+        item.element.append(h('span', { text: line.name }), words)
+        return { ...item, line, words }
+      })
     const element = h(
-      'li',
+      'section',
       {},
       h('p', {}, h('b', { text: tank.label }), state),
       bar,
       h('p', {}, water, temperature),
       h('p', {}, taken, given),
+      h('div', { class: 'lines' }, ...own.map((line) => line.element)),
     )
-    return { element, state, water, temperature, taken, given, bar }
+    return { element, state, water, temperature, taken, given, bar, lines: own }
   })
 
-  // What warms the water first, and then the radiators, which cool it again.
-  const isRadiator = (slot: string) => findComponent(game.piloted, slot)?.kind === 'radiator'
-  const piped = slots.filter((slot) => slot.coolant)
-  const rowOf = ({ id, label }: (typeof piped)[number]) => {
-    const [name, temperature, rate, water, out] = Array.from({ length: 5 }, () => h('td'))
+  const rowOf = ({ slot, label }: Component) => {
+    const [name, line, temperature, water, out] = Array.from({ length: 5 }, () => h('td'))
     name.textContent = label
-    return { slot: id, element: h('tr', {}, name, temperature, rate, water, out), temperature, rate, water, out }
+    return { slot, element: h('tr', {}, name, line, temperature, water, out), line, temperature, water, out }
   }
-  const cooled = piped.filter(({ id }) => !isRadiator(id)).map(rowOf)
-  const radiating = piped.filter(({ id }) => isRadiator(id)).map(rowOf)
+  // What warms the water first, and then the radiators, which cool it again.
+  const piped = game.piloted.components.filter((component) => component.lines.length > 0)
+  const cooled = piped.filter(({ kind }) => kind !== 'radiator').map(rowOf)
+  const radiating = piped.filter(({ kind }) => kind === 'radiator').map(rowOf)
   const heading = (...texts: string[]) => h('tr', {}, ...texts.map((text) => h('th', { text })))
   const table = h(
     'table',
     {},
-    h(
-      'tbody',
-      {},
-      heading('COOLED', 'K / LIMIT', 'KW/K', 'TO WATER', 'TO HULL'),
-      ...cooled.map(({ element }) => element),
-    ),
-    h('tbody', {}, heading('COOLING', 'K / LIMIT', 'KW/K', 'IN', 'OUT'), ...radiating.map(({ element }) => element)),
+    h('tbody', {}, heading('COOLED', 'LINE', 'K/LIMIT', 'WATER', 'HULL'), ...cooled.map(({ element }) => element)),
+    h('tbody', {}, heading('COOLING', 'LINE', 'K/LIMIT', 'IN', 'OUT'), ...radiating.map(({ element }) => element)),
   )
 
   const hull = h('p', { class: 'hull' })
@@ -80,26 +100,31 @@ export function createCoolantPanel(game: Game): Panel {
     element: h(
       'div',
       { class: 'coolant' },
-      h('ul', { class: 'loops' }, ...loops.map((loop) => loop.element)),
-      h('div', { class: 'scroll' }, table),
-      hull,
-      h('div', { class: 'keys' }, h('div', { class: 'group' }, radiators.element)),
+      h(
+        'div',
+        { class: 'scroll' },
+        h('div', { class: 'tanks' }, ...tanks.map((tank) => tank.element)),
+        piped.length > 0 && table,
+      ),
+      h('div', { class: 'keys' }, hull, h('div', { class: 'group' }, radiators.element)),
     ),
     update() {
       const ship = game.piloted
-      loopsOf(ship).forEach((loop, i) => showLoop(loops[i], ship, loop))
-      for (const { slot, temperature, rate, water, out } of [...cooled, ...radiating]) {
+      loopsOf(ship).forEach((loop, i) => showTank(tanks[i], ship, loop))
+      for (const { line, words, set } of tanks.flatMap((tank) => tank.lines)) {
+        const [text, color] = lineState(ship, line)
+        const regulator = valveOf(ship, line)
+        setText(words, text)
+        set({ lit: isOpen(ship, line), color, disabled: ship.destroyed || !regulator || !canTurn(regulator.block) })
+      }
+      for (const { slot, line, temperature, water, out } of [...cooled, ...radiating]) {
         const component = findComponent(ship, slot)!
         const flow = heatFlow(ship, component)
         const pipe = pipeFor(ship, component)
-        setText(temperature, `${Math.round(component.temperatureK)} / ${component.spec.heat.maxTempK}`)
+        setText(line, pipe?.line.name ?? (component.integrity > 0 ? 'NONE' : 'LOST'))
+        setColor(line, pipe ? (component.leaksFrom === pipe.line.id ? 'yellow' : 'green') : 'red')
+        setText(temperature, `${Math.round(component.temperatureK)}/${component.spec.heat.maxTempK}`)
         setColor(temperature, component.integrity > 0 ? heatColor(component) : 'grey')
-        const exchangeWPerK = component.spec.heat.coolantLinkWPerK * (pipe?.flow ?? 0)
-        setText(rate, component.integrity > 0 ? (exchangeWPerK / 1000).toFixed(exchangeWPerK < 1000 ? 2 : 1) : 'LOST')
-        setColor(
-          rate,
-          component.integrity <= 0 ? 'grey' : pipe?.leaking ? 'yellow' : exchangeWPerK > 0 ? 'green' : 'red',
-        )
         const cools = component.kind === 'radiator'
         setText(water, heatText(cools ? -flow.toCoolantW : flow.toCoolantW))
         setText(out, heatText(cools ? flow.toSpaceW : flow.toHullW))
@@ -110,20 +135,20 @@ export function createCoolantPanel(game: Game): Panel {
       radiators.set({
         text: out ? 'RADIATORS OUT' : 'RADIATORS IN',
         lit: out,
-        disabled: ship.destroyed,
+        disabled: ship.destroyed || radiating.length === 0,
         color: out ? 'green' : 'yellow',
       })
     },
   }
 }
 
-type LoopView = Record<'state' | 'water' | 'temperature' | 'taken' | 'given' | 'bar', HTMLElement>
+type TankView = Record<'state' | 'water' | 'temperature' | 'taken' | 'given' | 'bar', HTMLElement>
 
-function showLoop(view: LoopView, ship: Ship, { tank, inW, outW }: Loop): void {
+function showTank(view: TankView, ship: Ship, { tank, inW, outW }: Loop): void {
   const { waterKg } = tank.state
   const share = waterKg / tank.spec.capacityKg
   const amount: ColorName = share < 0.3 ? 'red' : share < 0.7 ? 'yellow' : 'green'
-  const [text, color] = loopState(ship, tank)
+  const [text, color] = tankState(ship, tank)
   setText(view.state, text)
   setColor(view.state, color)
   setVariable(view.bar, '--fill', String(share))
@@ -138,7 +163,7 @@ function showLoop(view: LoopView, ship: Ship, { tank, inW, outW }: Loop): void {
 }
 
 /** Like `statusOf`, but short enough for the narrow cards. */
-function loopState(ship: Ship, tank: Component<'coolant'>): [string, ColorName] {
+function tankState(ship: Ship, tank: Component<'coolant'>): [string, ColorName] {
   const [words, color] = statusOf(tank)
   const status = words === 'SWITCHED OFF' ? 'OFF' : words.split(',')[0]
   if (color === 'grey') return [status, color]

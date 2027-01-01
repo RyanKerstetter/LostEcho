@@ -50,9 +50,10 @@ export interface Sighting {
   breakingUp: boolean
 }
 
-/** Something near enough to see that it is a ship. */
+/** Something near enough to see that it is a ship or a station. */
 export interface Glimpse {
   position: Vec3
+  station?: boolean
   errorM: number
   breakingUp: boolean
 }

@@ -1,5 +1,5 @@
-import type { PanelId } from '../panels/panelIds.ts'
-import { EXPANDABLE } from '../panels/panelIds.ts'
+import type { MatchMode } from '../../net/protocol.ts'
+import { EXPANDABLE, OPENS_GROWN, type PanelId } from '../panels/panelIds.ts'
 
 /**
  * Which panel is on which screen. The eight screens are numbered like this, and in each half one of them can grow over the
@@ -16,10 +16,14 @@ export interface Layout {
 
 export type Half = 'left' | 'right'
 
-export const STARTING_LAYOUT: Layout = {
-  screens: ['flight', 'electrical', 'radar', 'autopilot', 'damage', 'coolant', 'weapons', 'feedback'],
+/** What is on the screens at first. In a battle there is nothing to mine, and out in the belt there is seldom anyone to fight. */
+export const startingLayout = (mode: MatchMode): Layout => ({
+  screens:
+    mode === 'battle'
+      ? ['flight', 'electrical', 'radar', 'autopilot', 'damage', 'coolant', 'weapons', 'feedback']
+      : ['flight', 'electrical', 'radar', 'nav', 'damage', 'coolant', 'weapons', 'cargo'],
   grown: { left: 0, right: null },
-}
+})
 
 export const halfOf = (screen: number): Half => (screen % 4 < 2 ? 'left' : 'right')
 
@@ -43,5 +47,6 @@ export const shrink = (layout: Layout, screen: number): Layout =>
 /** Puts a panel on a screen. A screen that has grown shrinks again if the new panel can't fill it. */
 export function open(layout: Layout, screen: number, panel: PanelId): Layout {
   const next = { ...layout, screens: layout.screens.map((current, i) => (i === screen ? panel : current)) }
+  if (OPENS_GROWN.includes(panel)) return grow(next, screen)
   return canGrow(next, screen) ? next : shrink(next, screen)
 }

@@ -1,0 +1,469 @@
+{
+  "version": 2,
+  "ships": [
+    {
+      "id": "brawler",
+      "name": "BRAWLER",
+      "hull": {
+        "wallMm": 12,
+        "tiles": [
+          [-2, -2, 6, 1, 30],
+          [-2, -2, 7, 1, 10],
+          [-2, -1, -6, 1, 30],
+          [-2, -1, -5, 12],
+          [-2, -1, 7, 1, 10],
+          [-2, 0, -7, 1, 30],
+          [-2, 0, -6, 13],
+          [-2, 0, 7, 1, 10],
+          [-2, 1, -6, 1, 30],
+          [-2, 1, -5, 12],
+          [-2, 1, 7, 1, 10],
+          [-2, 2, 6, 1, 30],
+          [-2, 2, 7, 1, 10],
+          [-1, -2, -6, 1, 30],
+          [-1, -2, -5, 12],
+          [-1, -2, 7, 1, 10],
+          [-1, -1, -9, 1, 30],
+          [-1, -1, -8, 15],
+          [-1, -1, 7, 1, 10],
+          [-1, 0, -10, 1, 30],
+          [-1, 0, -9, 16],
+          [-1, 0, 7, 1, 10],
+          [-1, 1, -9, 1, 30],
+          [-1, 1, -8, 15],
+          [-1, 1, 7, 1, 10],
+          [-1, 2, -6, 1, 30],
+          [-1, 2, -5, 12],
+          [-1, 2, 7, 1, 10],
+          [0, -2, -7, 1, 30],
+          [0, -2, -6, 13],
+          [0, -2, 7, 1, 10],
+          [0, -1, -10, 1, 30],
+          [0, -1, -9, 16],
+          [0, -1, 7, 1, 10],
+          [0, 0, -11, 1, 30],
+          [0, 0, -10, 17],
+          [0, 0, 7, 1, 10],
+          [0, 1, -10, 1, 30],
+          [0, 1, -9, 16],
+          [0, 1, 7, 1, 10],
+          [0, 2, -7, 1, 30],
+          [0, 2, -6, 13],
+          [0, 2, 7, 1, 10],
+          [1, -2, -6, 1, 30],
+          [1, -2, -5, 12],
+          [1, -2, 7, 1, 10],
+          [1, -1, -9, 1, 30],
+          [1, -1, -8, 15],
+          [1, -1, 7, 1, 10],
+          [1, 0, -10, 1, 30],
+          [1, 0, -9, 16],
+          [1, 0, 7, 1, 10],
+          [1, 1, -9, 1, 30],
+          [1, 1, -8, 15],
+          [1, 1, 7, 1, 10],
+          [1, 2, -6, 1, 30],
+          [1, 2, -5, 12],
+          [1, 2, 7, 1, 10],
+          [2, -2, 6, 1, 30],
+          [2, -2, 7, 1, 10],
+          [2, -1, -6, 1, 30],
+          [2, -1, -5, 12],
+          [2, -1, 7, 1, 10],
+          [2, 0, -7, 1, 30],
+          [2, 0, -6, 13],
+          [2, 0, 7, 1, 10],
+          [2, 1, -6, 1, 30],
+          [2, 1, -5, 12],
+          [2, 1, 7, 1, 10],
+          [2, 2, 6, 1, 30],
+          [2, 2, 7, 1, 10]
+        ],
+        "hardpoints": [
+          {
+            "id": "hardpoint-1",
+            "size": "small",
+            "at": [-2, 0, -4],
+            "side": "left"
+          },
+          {
+            "id": "hardpoint-2",
+            "size": "small",
+            "at": [2, 0, -4],
+            "side": "right"
+          },
+          {
+            "id": "hardpoint-3",
+            "size": "small",
+            "at": [0, 2, -3],
+            "side": "top"
+          },
+          {
+            "id": "hardpoint-4",
+            "size": "small",
+            "at": [0, -2, -3],
+            "side": "bottom"
+          },
+          {
+            "id": "hardpoint-5",
+            "size": "small",
+            "at": [0, -2, -6],
+            "side": "bottom"
+          },
+          {
+            "id": "hardpoint-6",
+            "size": "small",
+            "at": [-2, 0, 5],
+            "side": "left"
+          },
+          {
+            "id": "hardpoint-7",
+            "size": "small",
+            "at": [2, 0, 5],
+            "side": "right"
+          }
+        ],
+        "thrusters": [
+          {
+            "id": "thruster-1",
+            "part": "thruster-600",
+            "at": [-2, 1, 8]
+          },
+          {
+            "id": "thruster-2",
+            "part": "thruster-600",
+            "at": [1, 1, 8]
+          },
+          {
+            "id": "thruster-3",
+            "part": "thruster-600",
+            "at": [-2, -2, 8]
+          },
+          {
+            "id": "thruster-4",
+            "part": "thruster-600",
+            "at": [1, -2, 8]
+          }
+        ]
+      },
+      "layout": {
+        "parts": [
+          {
+            "id": "coolant-1",
+            "part": "coolant-100",
+            "at": [0, 0, -4],
+            "axes": "xyz",
+            "label": "MAIN COOLANT"
+          },
+          {
+            "id": "coolant-2",
+            "part": "coolant-100",
+            "at": [1, -2, 6],
+            "axes": "xyz",
+            "label": "BACKUP COOLANT"
+          },
+          {
+            "id": "regulator-1",
+            "part": "regulator-4",
+            "at": [0, -1, -3],
+            "axes": "xyz"
+          },
+          {
+            "id": "regulator-2",
+            "part": "regulator-4",
+            "at": [1, -1, 5],
+            "axes": "xyz"
+          },
+          {
+            "id": "computer",
+            "part": "computer-1",
+            "at": [0, -1, -6],
+            "axes": "xyz"
+          },
+          {
+            "id": "hold",
+            "part": "cargo-6",
+            "at": [-1, -2, -4],
+            "axes": "xyz"
+          },
+          {
+            "id": "reactor",
+            "part": "reactor-250",
+            "at": [-1, -1, 5],
+            "axes": "xyz"
+          },
+          {
+            "id": "battery",
+            "part": "battery-200",
+            "at": [0, -2, -2],
+            "axes": "xyz"
+          },
+          {
+            "id": "gyro",
+            "part": "gyro-200",
+            "at": [-1, 0, -2],
+            "axes": "xyz"
+          },
+          {
+            "id": "radar",
+            "part": "radar-x10",
+            "at": [-1, 0, -9],
+            "axes": "xyz"
+          },
+          {
+            "id": "passive",
+            "part": "passive-radar-1",
+            "at": [1, -1, -9],
+            "axes": "xyz"
+          },
+          {
+            "id": "infrared",
+            "part": "infrared-1",
+            "at": [0, 0, -11],
+            "axes": "xyz"
+          },
+          {
+            "id": "tank-1",
+            "part": "tank-20",
+            "at": [-1, 1, 0],
+            "axes": "xyz"
+          },
+          {
+            "id": "tank-2",
+            "part": "tank-20",
+            "at": [1, 0, 0],
+            "axes": "xyz"
+          },
+          {
+            "id": "tank-3",
+            "part": "tank-20",
+            "at": [-2, -1, 0],
+            "axes": "xyz"
+          },
+          {
+            "id": "tank-4",
+            "part": "tank-20",
+            "at": [0, -2, 0],
+            "axes": "xyz"
+          }
+        ],
+        "mounts": [
+          {
+            "id": "autocannon-1",
+            "part": "autocannon-40",
+            "hardpoint": "hardpoint-1",
+            "turned": false
+          },
+          {
+            "id": "autocannon-2",
+            "part": "autocannon-40",
+            "hardpoint": "hardpoint-2",
+            "turned": false
+          },
+          {
+            "id": "ciws-1",
+            "part": "ciws-20",
+            "hardpoint": "hardpoint-3",
+            "turned": false
+          },
+          {
+            "id": "ciws-2",
+            "part": "ciws-20",
+            "hardpoint": "hardpoint-4",
+            "turned": false
+          },
+          {
+            "id": "lock-radar",
+            "part": "lock-radar-1",
+            "hardpoint": "hardpoint-5",
+            "turned": false
+          },
+          {
+            "id": "radiator-1",
+            "part": "radiator-64",
+            "hardpoint": "hardpoint-6",
+            "turned": false
+          },
+          {
+            "id": "radiator-2",
+            "part": "radiator-64",
+            "hardpoint": "hardpoint-7",
+            "turned": false
+          }
+        ]
+      },
+      "config": {
+        "powerOrder": [
+          "computer",
+          "coolant-1",
+          "coolant-2",
+          "thruster-1",
+          "thruster-2",
+          "thruster-3",
+          "thruster-4",
+          "gyro",
+          "infrared",
+          "passive",
+          "ciws-1",
+          "ciws-2",
+          "autocannon-1",
+          "autocannon-2",
+          "lock-radar",
+          "radar",
+          "reactor",
+          "battery"
+        ],
+        "off": [],
+        "lines": [
+          {
+            "id": "line-1",
+            "name": "REACTOR",
+            "tank": "coolant-1",
+            "valve": {
+              "block": "regulator-1",
+              "number": 1
+            },
+            "open": true,
+            "shuts": {
+              "onLeak": true,
+              "onLowWater": false,
+              "onHotWater": false
+            },
+            "parts": ["reactor"]
+          },
+          {
+            "id": "line-2",
+            "name": "RADIATOR 1",
+            "tank": "coolant-1",
+            "valve": {
+              "block": "regulator-1",
+              "number": 2
+            },
+            "open": true,
+            "shuts": {
+              "onLeak": true,
+              "onLowWater": false,
+              "onHotWater": false
+            },
+            "parts": ["radiator-1"]
+          },
+          {
+            "id": "line-3",
+            "name": "RADIATOR 2",
+            "tank": "coolant-1",
+            "valve": {
+              "block": "regulator-1",
+              "number": 3
+            },
+            "open": true,
+            "shuts": {
+              "onLeak": true,
+              "onLowWater": false,
+              "onHotWater": false
+            },
+            "parts": ["radiator-2"]
+          },
+          {
+            "id": "line-4",
+            "name": "SENSORS",
+            "tank": "coolant-1",
+            "valve": {
+              "block": "regulator-1",
+              "number": 4
+            },
+            "open": true,
+            "shuts": {
+              "onLeak": true,
+              "onLowWater": false,
+              "onHotWater": false
+            },
+            "parts": ["radar", "lock-radar", "passive", "infrared"]
+          },
+          {
+            "id": "line-5",
+            "name": "WEAPONS",
+            "tank": "coolant-1",
+            "valve": {
+              "block": "regulator-2",
+              "number": 1
+            },
+            "open": true,
+            "shuts": {
+              "onLeak": true,
+              "onLowWater": false,
+              "onHotWater": false
+            },
+            "parts": ["autocannon-1", "autocannon-2", "ciws-1", "ciws-2"]
+          },
+          {
+            "id": "line-6",
+            "name": "SYSTEMS",
+            "tank": "coolant-1",
+            "valve": {
+              "block": "regulator-2",
+              "number": 2
+            },
+            "open": true,
+            "shuts": {
+              "onLeak": true,
+              "onLowWater": false,
+              "onHotWater": false
+            },
+            "parts": ["computer", "gyro", "battery", "thruster-1", "thruster-2", "thruster-3", "thruster-4"]
+          },
+          {
+            "id": "line-7",
+            "name": "REACTOR B",
+            "tank": "coolant-2",
+            "valve": {
+              "block": "regulator-2",
+              "number": 3
+            },
+            "open": true,
+            "shuts": {
+              "onLeak": true,
+              "onLowWater": false,
+              "onHotWater": false
+            },
+            "parts": ["reactor"]
+          },
+          {
+            "id": "line-8",
+            "name": "RADIATORS B",
+            "tank": "coolant-2",
+            "valve": {
+              "block": "regulator-2",
+              "number": 4
+            },
+            "open": true,
+            "shuts": {
+              "onLeak": true,
+              "onLowWater": false,
+              "onHotWater": false
+            },
+            "parts": ["radiator-1", "radiator-2"]
+          }
+        ],
+        "feeds": {
+          "thruster-1": "tank-1",
+          "thruster-2": "tank-2",
+          "thruster-3": "tank-3",
+          "thruster-4": "tank-4"
+        },
+        "start": {
+          "radiatorsOut": true,
+          "weaponsFree": {
+            "autocannon": true,
+            "ciws": true,
+            "railgun": true
+          },
+          "fireFromM": {
+            "autocannon": null,
+            "ciws": null,
+            "railgun": null
+          }
+        }
+      }
+    }
+  ]
+}

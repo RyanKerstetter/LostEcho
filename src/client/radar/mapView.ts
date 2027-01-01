@@ -19,7 +19,7 @@ export interface Point {
 }
 
 export const MOST_TILT = 1.35
-export const ZOOM_LIMITS = { closest: 2, furthest: 1200 }
+export const ZOOM_LIMITS = { closest: 2, furthest: 32_000 }
 
 export const createMapView = (): MapView => ({
   width: 1,

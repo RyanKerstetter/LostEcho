@@ -1,8 +1,10 @@
 import { diagonal, trace, widest } from '../math/mat3.ts'
-import { distance, dot, sub, type Vec3 } from '../math/vec3.ts'
+import { distance, dot, sub, type Vec3, ZERO } from '../math/vec3.ts'
 import type { Bearing, Echo, Glimpse, PulseEcho, Sighting } from '../sensors/readings.ts'
 import type { TeamId } from '../ship.ts'
-import { classify, isMoving } from './classify.ts'
+import type { Market } from '../trade/market.ts'
+import { Chart } from './chart.ts'
+import { classify, guessOf, isMoving } from './classify.ts'
 import {
   advance,
   allowForHiddenBurn,
@@ -15,7 +17,8 @@ import {
   startEstimate,
   triangulate,
 } from './estimate.ts'
-import { advanceLock, isSteady, type LockEstimate, measureLock, startLock } from './lock.ts'
+import { average, type Course, measureCourse, type SpeedAway, startCourse } from './course.ts'
+import { advanceLock, isSteady, type LockEstimate } from './lock.ts'
 import {
   cannotBeOne,
   DRIFT_RAD_PER_S,
@@ -26,6 +29,7 @@ import {
   LAG_M,
   matchEchoes,
   matchSightings,
+  pointsAt,
   sinceMeasured,
   whereabouts,
 } from './matching.ts'
@@ -64,18 +68,27 @@ export interface Track {
   estimate: Estimate | null
   /** What lock radars pointing at it have measured. Every ship on the team can use it. */
   lock: Lock | null
+  /** The ways it may be moving, for as long as a lock radar or somebody's eyes measure it. Guns are aimed by this. */
+  course: Course | null
   /** Seen to be a dead ship. */
   wrecked: boolean
   /** It has moved at some time, or been seen from near by. */
   moved: boolean
   seen: boolean
-  echo: { crossSectionM2: number; time: number } | null
+  /** Seen to be a station, which never moves. */
+  station: boolean
+  /** The bulletin that it sends out, if one was heard. */
+  bulletinId: number | null
+  /** The size of its echo, and the typical error of that. */
+  echo: { crossSectionM2: number; errorM2: number; speedAway: number; time: number } | null
   /** The ship whose radar found it last, and how many sweeps of that radar have come back without it since. */
   sweeps: { shipId: number; missed: number } | null
   radio: { strengthW: number; time: number } | null
   infrared: { strengthWPerM2: number; time: number } | null
   /** The patterns of its radars, as far as they have been heard. */
   patterns: Set<string>
+  /** While only its direction is known: the dots that it may be, and how much speaks for each. */
+  suspects: Map<string, number>
   /** Signals that were noticed at the same moment as this one, so that they can't be the same thing. */
   apart: Set<Track>
 }
@@ -88,6 +101,20 @@ export interface Lock {
   echoes: Map<number, number>
 }
 
+/** What a station, or a ship, tells everyone who can hear it. */
+export interface Bulletin {
+  /** The number of the ship. For one that was heard before the server started, it is below zero. */
+  id: number
+  name: string
+  station: boolean
+  position: Vec3
+  radiusM: number
+  /** What it buys and sells. */
+  market: Market | null
+  /** When it was sent. */
+  time: number
+}
+
 /** Everything one team knows. All its ships share it. */
 export interface TeamPicture {
   team: TeamId
@@ -98,13 +125,25 @@ export interface TeamPicture {
   /** Signals that turned out to be the same thing as another: the old id, and the id to use from now on. */
   joined: Map<string, string>
   /** Rocks a ship has been close enough to see clearly. */
-  chartedRocks: Set<number>
+  chart: Chart
   /** The signal of each enemy ship that somebody can see right now, by the ship's own id. It never leaves the server. */
   inSight: Map<number, string>
+  /** The ids of other stations that somebody has seen or heard from, so that the autopilot can keep clear of them. */
+  stations: Set<number>
+  /** The latest bulletin of everyone who was ever heard, by its id. */
+  bulletins: Map<number, Bulletin>
   signalCount: number
   nameCount: number
 }
 
+/** How much one echo is off from the usual size, as a share of that, squared: the same for ships and rocks. */
+const ECHO_WAVERS = 0.5
+/**
+ * How much the usual size can change from one echo to the next, by the same measure. Ships turn, and show another side. This makes
+ * the newest echo count for a fifth, and for a rock about a twentieth.
+ */
+const SHIP_TURNS = 0.025
+const ROCK_TURNS = 0.0015
 /** A direction is forgotten after this long. */
 const BEARING_LASTS_S = 8
 /** Directions this close in time are treated as simultaneous when crossing them. */
@@ -142,8 +181,10 @@ export const createPicture = (team: TeamId): TeamPicture => ({
   tracks: new Map(),
   patterns: new Map(),
   joined: new Map(),
-  chartedRocks: new Set(),
+  chart: new Chart(),
   inSight: new Map(),
+  stations: new Set(),
+  bulletins: new Map(),
   signalCount: 0,
   nameCount: 0,
 })
@@ -161,9 +202,11 @@ export function currentId(picture: TeamPicture, id: string): string {
 
 /** Whether a ship has gone out of sight. The computer can only guess where it is by now. */
 export const isLost = (track: Track, time: number): boolean =>
-  track.fix !== null && time - track.lastSeen > LOST_AFTER_S && classify(track).guess === 'ship'
+  track.fix !== null && !track.station && time - track.lastSeen > LOST_AFTER_S && guessOf(track) === 'ship'
 
-const isRock = (track: Track): boolean => classify(track).guess === 'rock'
+const isRock = (track: Track): boolean => guessOf(track) === 'rock'
+/** What stays where it is doesn't get lost while nobody looks. */
+const staysPut = (track: Track): boolean => track.station || isRock(track)
 
 function addTrack(picture: TeamPicture, time: number, known?: Pick<Track, 'id' | 'name'>): Track {
   const track: Track = {
@@ -177,28 +220,43 @@ function addTrack(picture: TeamPicture, time: number, known?: Pick<Track, 'id' |
     fix: null,
     estimate: null,
     lock: null,
+    course: null,
     wrecked: false,
     moved: false,
     seen: false,
+    station: false,
+    bulletinId: null,
     echo: null,
     sweeps: null,
     radio: null,
     infrared: null,
     patterns: new Set(),
+    suspects: new Map(),
     apart: new Set(),
   }
   picture.tracks.set(track.id, track)
   return track
 }
 
-/** Takes in every echo of one sweep of a ship's radar. */
-export function takeSweep(picture: TeamPicture, shipId: number, echoes: readonly Echo[], time: number): void {
-  const tracks = moveOnTo(picture, time)
+/**
+ * Takes in every echo of one sweep of a ship's radar. `reaches` says whether that radar is good enough to find something of a
+ * certain size in a certain place. A dot that is out of its reach stays where it was.
+ */
+export function takeSweep(
+  picture: TeamPicture,
+  shipId: number,
+  echoes: readonly Echo[],
+  time: number,
+  reaches: (place: Vec3, crossSectionM2: number) => boolean = () => true,
+): void {
+  const tracks = moveOnTo(picture, time, true)
   const found = matchEchoes(tracks, echoes, time)
   const measured = echoes.map((echo, i) => {
     const track = found[i] ?? addTrack(picture, time)
     const since = sinceMeasured(track, time)
-    if (!isRock(track)) allowForPause(track, time)
+    // However slowly this radar turns: if it found this on its last turn too, then nobody has lost sight of it.
+    const isFollowed = track.sweeps?.shipId === shipId && track.sweeps.missed === 0
+    if (!isRock(track) && !isFollowed) allowForPause(track, time)
     if (track.estimate) measurePosition(track.estimate, echo.position, echo.uncertainty, since)
     else track.estimate = startEstimate(echo.position, echo.uncertainty, time)
     measureSpeedAlong(track.estimate, echo.direction, echo.speedAway, 1, since)
@@ -209,9 +267,10 @@ export function takeSweep(picture: TeamPicture, shipId: number, echoes: readonly
   })
   identify(picture, measured, time)
   for (const track of tracks) {
-    if (track.sweeps?.shipId !== shipId || track.echo?.time === time) continue
+    if (track.sweeps?.shipId !== shipId || !track.echo || track.echo.time === time) continue
+    if (track.seenAt && !reaches(track.seenAt, track.echo.crossSectionM2)) continue
     track.sweeps.missed++
-    if (track.sweeps.missed >= GONE_AFTER_SWEEPS && classify(track).guess !== 'ship') picture.tracks.delete(track.id)
+    if (track.sweeps.missed >= GONE_AFTER_SWEEPS && guessOf(track) !== 'ship') picture.tracks.delete(track.id)
   }
 }
 
@@ -221,9 +280,13 @@ function allowForPause(track: Track, time: number): void {
   if (track.estimate && pause > PAUSE_S) allowForHiddenBurn(track.estimate, pause)
 }
 
-function noteEcho(track: Track, { crossSectionM2, breakingUp }: Echo | PulseEcho, time: number): void {
+function noteEcho(track: Track, { crossSectionM2, speedAway, breakingUp }: Echo | PulseEcho, time: number): void {
   const before = track.echo?.crossSectionM2 ?? crossSectionM2
-  track.echo = { crossSectionM2: before + (crossSectionM2 - before) * 0.2, time }
+  // All shares of the size itself, squared.
+  const spread = track.echo ? (track.echo.errorM2 / before) ** 2 + (isRock(track) ? ROCK_TURNS : SHIP_TURNS) : Infinity
+  const weight = track.echo ? spread / (spread + ECHO_WAVERS) : 1
+  const size = before + (crossSectionM2 - before) * weight
+  track.echo = { crossSectionM2: size, errorM2: size * Math.sqrt(weight * ECHO_WAVERS), speedAway, time }
   track.wrecked ||= breakingUp
 }
 
@@ -247,9 +310,33 @@ export function takeSightings(picture: TeamPicture, sightings: readonly Sighting
       picture.patterns.set(pattern, track)
     }
     takeSighting(track, sighting, time)
-    return track
+    return findOnRadar(picture, track, time)
   })
   identify(picture, measured, time)
+}
+
+/** A ship that keeps still looks like a rock on radar. Its heat gives it away, once it is clear which of the dots that comes from. */
+function findOnRadar(picture: TeamPicture, track: Track, time: number): Track {
+  if (track.estimate || track.infrared?.time !== time) return track
+  const hot = track.bearings.filter((bearing) => bearing.sensor === 'infrared' && bearing.time === time)
+  const dot = pointsAt(track, hot, picture.tracks.values())
+  if (!dot) return track
+  dot.shipSince = track.shipSince
+  join(picture, dot, track)
+  return dot
+}
+
+/** Without any heat for this long, what gave off some was something else, further away in the same direction. */
+const COLD_AFTER_S = 6
+
+/** Goes back to taking a dot for a rock if all that spoke against it was some heat, which has gone while the dot is still there. */
+function dropIfCold(track: Track, time: number): void {
+  const { evidence } = classify(track)
+  if (!track.infrared || evidence.radar || evidence.moved || evidence.seen || track.lock || track.wrecked) return
+  if (!track.echo || track.echo.time - track.infrared.time < COLD_AFTER_S || time - track.echo.time > PAUSE_S) return
+  track.infrared = null
+  track.name = null
+  track.shipSince = null
 }
 
 /**
@@ -284,7 +371,7 @@ function takeSighting(track: Track, { bearings, pattern, breakingUp }: Sighting,
   // Its radar pattern says for certain who this is. If it isn't where it was thought to be, then that was wrong.
   if (pattern && track.estimate && fitSighting(track, { bearings, pattern, breakingUp }, time) === null) {
     track.estimate = null
-    track.lock = null
+    track.lock = track.course = null
     track.bearings = bearings
   }
   const recent = track.bearings.filter((bearing) => time - bearing.time <= CROSS_WITHIN_S)
@@ -315,14 +402,18 @@ function sharpestPerShip(bearings: Bearing[]): Bearing[] {
 }
 
 /** Takes in what a ship can see with its own eyes, and gives the signal that it belongs to. */
-export function takeGlimpse(picture: TeamPicture, { position, errorM, breakingUp }: Glimpse, time: number): Track {
+export function takeGlimpse(
+  picture: TeamPicture,
+  { position, errorM, breakingUp, station = false }: Glimpse,
+  time: number,
+): Track {
   const tracks = moveOnTo(picture, time)
   const uncertainty = diagonal(errorM ** 2)
   let best: Track | null = null
   let lowest = Infinity
   for (const track of tracks) {
     // Prefer one that is already known to be a ship over a dot that happens to lie as near.
-    const isShip = classify(track).guess === 'ship' ? 0 : 6
+    const isShip = guessOf(track) === 'ship' ? 0 : 6
     const cost = whereabouts(track)
       ? fitPosition(track, position, uncertainty, time)
       : (fitDirections(track, position, time) ?? Infinity) + 40
@@ -332,12 +423,35 @@ export function takeGlimpse(picture: TeamPicture, { position, errorM, breakingUp
   allowForPause(track, time)
   if (track.estimate) measurePosition(track.estimate, position, uncertainty, sinceMeasured(track, time))
   else track.estimate = startEstimate(position, uncertainty, time)
-  if (track.lock) measureLock(track.lock.estimate, position, errorM, time)
+  follow(track, position, errorM, time)
+  if (track.lock) track.lock.estimate = average(track.course!.guesses)
   track.seen = true
+  track.station = station
   track.wrecked ||= breakingUp
   settle(track, time, true)
   identify(picture, [track], time)
   return track
+}
+
+/** Takes in an exact position, from a lock radar or from somebody's eyes. */
+function follow(track: Track, position: Vec3, errorM: number, time: number, speed: SpeedAway | null = null): void {
+  if (track.course) return measureCourse(track.course, position, errorM, time, speed)
+  const { fix } = track
+  track.course = startCourse(position, errorM, time, fix && { velocity: fix.velocity, errorMps: fix.velocityErrorMps })
+}
+
+/** Two stations are never this near each other. */
+const ONE_STATION_M = 500
+
+/** Writes down what somebody broadcasts. It also tells for certain where they are. */
+export function takeBulletin(picture: TeamPicture, bulletin: Bulletin, time: number): void {
+  const { id, station, position } = bulletin
+  for (const other of picture.bulletins.values())
+    if (other.id !== id && other.station && distance(other.position, position) < ONE_STATION_M)
+      picture.bulletins.delete(other.id)
+  picture.bulletins.set(id, bulletin)
+  if (station) picture.stations.add(id)
+  takeGlimpse(picture, { position, station, errorM: 5, breakingUp: false }, time).bulletinId = id
 }
 
 /**
@@ -354,14 +468,12 @@ export function takePulse(
   moveOnTo(picture, time)
   const echo = pickTarget(track, echoes, observer, time)
   if (!echo) return false
-  const { position, errorM } = echo
-  if (track.lock) {
-    measureLock(track.lock.estimate, position, errorM, time)
-  } else {
-    const known = track.fix && { velocity: track.fix.velocity, errorMps: track.fix.velocityErrorMps }
-    track.lock = { estimate: startLock(position, errorM, time, known), settled: false, echoes: new Map() }
-  }
-  track.lock.settled ||= isSteady(track.lock.estimate)
+  const { direction } = directionTo(observer.origin, echo.position)
+  follow(track, echo.position, echo.errorM, time, { direction, speedAway: echo.speedAway })
+  const estimate = average(track.course!.guesses)
+  if (track.lock) track.lock.estimate = estimate
+  else track.lock = { estimate, settled: false, echoes: new Map() }
+  track.lock.settled ||= isSteady(estimate)
   track.lock.echoes.set(observer.shipId, time)
   noteEcho(track, echo, time)
   settle(track, time, true)
@@ -408,10 +520,11 @@ function dropOldLock(track: Track, time: number): void {
   }
 }
 
-/** Works out where every signal should be by now. */
-function moveOnTo(picture: TeamPicture, time: number): Track[] {
+/** Works out where every signal should be by now. Rocks stay where they are, so they can wait until a radar finds them again. */
+function moveOnTo(picture: TeamPicture, time: number, rocksToo = false): Track[] {
   const tracks = [...picture.tracks.values()]
   for (const track of tracks) {
+    if (!track.lock && (track.station || (!rocksToo && isRock(track)))) continue
     if (track.estimate) advance(track.estimate, time)
     if (track.lock) advanceLock(track.lock.estimate, time)
   }
@@ -420,7 +533,7 @@ function moveOnTo(picture: TeamPicture, time: number): Track[] {
 
 /** What always has to be done after a signal has been measured. */
 function settle(track: Track, time: number, pinnedDown: boolean): void {
-  if (track.estimate && !track.moved) track.moved = isMoving(track.estimate)
+  if (track.estimate && !track.moved) track.moved = isMoving(track.estimate, track.lock ? null : track.echo)
   track.lastSeen = time
   refreshFix(track, time, pinnedDown ? time : (track.fix?.time ?? -Infinity))
   track.seenAt = track.fix?.position ?? null
@@ -428,7 +541,7 @@ function settle(track: Track, time: number, pinnedDown: boolean): void {
 
 /** Works out which ships were noticed at one moment: whether they are ones that are known already, and what to call them. */
 function identify(picture: TeamPicture, noticed: readonly Track[], time: number): void {
-  const ships = noticed.filter((track) => classify(track).guess === 'ship')
+  const ships = noticed.filter((track) => guessOf(track) === 'ship')
   for (const track of ships) for (const other of ships) if (other !== track) track.apart.add(other)
   for (const track of ships) {
     joinTwins(picture, track, time)
@@ -446,7 +559,7 @@ function identify(picture: TeamPicture, noticed: readonly Track[], time: number)
  * direction was known, if this is where it points. If another ship fits that one better, it isn't this one.
  */
 function findKnown(picture: TeamPicture, track: Track, time: number): Track | null {
-  const ships = [...picture.tracks.values()].filter((other) => classify(other).guess === 'ship')
+  const ships = [...picture.tracks.values()].filter((other) => guessOf(other) === 'ship')
   let best: Track | null = null
   let least = 1
   for (const before of ships) {
@@ -483,7 +596,7 @@ function joinTwins(picture: TeamPicture, track: Track, time: number): void {
   if (!track.fix) return
   const { position } = track.fix
   for (const other of picture.tracks.values()) {
-    if (other === track || mustBeTwo(track, other) || classify(other).guess !== 'ship') continue
+    if (other === track || mustBeTwo(track, other) || guessOf(other) !== 'ship') continue
     const isQuiet = !other.lock && !other.seen && time - other.lastSeen >= QUIET_AFTER_S
     if (!isQuiet && !areTogether(track, other, time)) continue
     const fits = other.fix
@@ -522,6 +635,8 @@ function join(picture: TeamPicture, track: Track, other: Track): void {
   }
   track.radio ??= other.radio
   track.infrared ??= other.infrared
+  track.station ||= other.station
+  track.bulletinId ??= other.bulletinId
   if (other.firstSeen < track.firstSeen) {
     picture.tracks.delete(track.id)
     picture.joined.set(track.id, other.id)
@@ -560,11 +675,11 @@ function refreshFix(track: Track, time: number, pinnedDownAt: number): void {
   }
   const { axis, along, across } = widest(estimate.pp)
   const unseenFor = Math.max(0, time - pinnedDownAt - 3)
-  const mayHaveMoved = isRock(track) ? 0 : 0.5 * POSSIBLE_THRUST_MPS2 * unseenFor ** 2
+  const mayHaveMoved = staysPut(track) ? 0 : 0.5 * POSSIBLE_THRUST_MPS2 * unseenFor ** 2
   track.fix = {
     at: estimate.time,
     position: estimate.position,
-    velocity: estimate.velocity,
+    velocity: track.station ? ZERO : estimate.velocity,
     acceleration: null,
     errorM: along + mayHaveMoved,
     errorAxis: axis,
@@ -580,9 +695,11 @@ export function agePicture(picture: TeamPicture, time: number): void {
   for (const [id, track] of picture.tracks) {
     track.bearings = track.bearings.filter((bearing) => time - bearing.time <= BEARING_LASTS_S)
     dropOldLock(track, time)
+    if (track.course && time - track.course.guesses[0].estimate.time > LOCK_LASTS_S) track.course = null
+    dropIfCold(track, time)
     if (track.lock) {
       refreshFix(track, time, track.fix?.time ?? time)
-    } else if (track.estimate && !isRock(track)) {
+    } else if (track.estimate && !staysPut(track)) {
       refreshFix(track, time, track.fix?.time ?? time)
       if (track.fix && (track.fix.errorM > WORST_USEFUL_ERROR_M || time - track.fix.time > FIX_LASTS_S)) {
         track.estimate = null
@@ -593,15 +710,37 @@ export function agePicture(picture: TeamPicture, time: number): void {
   }
 }
 
+/** Every radar has had several turns to find something again within this time. */
+const STILL_FOUND_S = 30
+
 /** Drops the signal of a rock that a ship can now see for what it is. */
 export function forgetRock(picture: TeamPicture, position: Vec3, radiusM: number): void {
   for (const [id, track] of picture.tracks) {
     if (
       track.fix &&
-      classify(track).guess !== 'ship' &&
+      guessOf(track) !== 'ship' &&
       distance(track.fix.position, position) < radiusM + 2 * track.fix.errorM + 50
     ) {
       picture.tracks.delete(id)
     }
+  }
+}
+
+/**
+ * Drops every signal that is too far from all of these places, unless it is a ship or says itself where it is. How far that is
+ * depends on the size of its echo.
+ */
+export function forgetFar(
+  picture: TeamPicture,
+  places: readonly Vec3[],
+  lastsWithinM: (crossSectionM2: number) => number,
+  time: number,
+): void {
+  for (const [id, { fix, echo, wrecked, name, bulletinId }] of picture.tracks) {
+    if (!fix || ((name || bulletinId !== null) && !wrecked)) continue
+    // A weak echo often looks smaller than it is. As long as a radar finds it, it isn't too far away for that.
+    if (echo && time - echo.time < STILL_FOUND_S) continue
+    const fartherThanM = lastsWithinM(echo?.crossSectionM2 ?? 0)
+    if (places.every((place) => distance(place, fix.position) > fartherThanM)) picture.tracks.delete(id)
   }
 }

@@ -18,10 +18,21 @@
   box-sizing: border-box;
   margin: 0;
   border-radius: 0;
+  /* What is too long is pulled up and down, or scrolled with the wheel. See ui/pullScroll.ts. */
+  scrollbar-width: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
 }
 
 [hidden] {
   display: none !important;
+}
+
+.pulling,
+.pulling * {
+  cursor: grabbing !important;
 }
 
 html,
@@ -127,7 +138,43 @@ button {
   cursor: default;
 }
 
+input,
+select {
+  min-width: 0;
+  padding: 0 0.8em;
+  font: inherit;
+  text-transform: uppercase;
+  color: var(--green);
+  background: var(--black);
+  border: 1px solid var(--white);
+}
+
+input::placeholder {
+  color: var(--grey);
+}
+
+select {
+  min-height: 1.9em;
+  padding: 0 0.3em;
+  border-color: var(--cyan);
+  color: var(--cyan);
+  cursor: pointer;
+}
+
+optgroup {
+  color: var(--grey);
+}
+
+option {
+  color: var(--white);
+}
+
+option:disabled {
+  color: var(--grey);
+}
+
 button:focus-visible,
+select:focus-visible,
 input:focus-visible {
   outline: 2px solid var(--white);
   outline-offset: 1px;
@@ -243,31 +290,38 @@ input:focus-visible {
   height: 100%;
 }
 
-/* The menu page: a square key for every panel, as large as fits. */
+/* The menu page: 4 by 6 places with only a line between them. Those without a panel are empty. */
 .menu {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  grid-auto-rows: minmax(0, 1fr);
-  gap: 0.6em;
+  grid-auto-rows: minmax(0, 2.3em);
+  align-content: start;
   min-height: 0;
-  padding: 0.6em;
-  font-size: clamp(12px, min(5cqw, 6cqh), 26px);
+  font-size: clamp(11px, min(4cqw, 5.5cqh), 20px);
 }
 
-.menu .key {
+.menu > * {
   min-width: 0;
   padding: 0;
+  border: solid var(--line);
+  border-width: 0 1px 1px 0;
+}
+
+.menu > :nth-child(4n) {
+  border-right: 0;
 }
 
 /* Flight */
 
 .flight {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  display: flex;
+  flex-direction: column;
 }
 
 .outside {
   position: relative;
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
   cursor: crosshair;
   touch-action: none;
@@ -384,6 +438,7 @@ input:focus-visible {
   top: 0.4em;
   left: 0.4em;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.4em;
   max-width: calc(100% - 0.8em);
   padding: 0.4em 0.5em;
@@ -442,13 +497,409 @@ input:focus-visible {
   margin: 0;
 }
 
+/* What was measured, and how far off that may be. */
+.measured {
+  display: grid;
+  grid-template-columns: auto minmax(max-content, 1fr) max-content;
+  gap: 0.1em 0.9em;
+}
+
+.measured li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  white-space: nowrap;
+}
+
+.measured span {
+  color: var(--grey);
+}
+
+.measured output {
+  text-align: right;
+}
+
+/* What an asteroid is made of. */
+.makeup {
+  display: grid;
+  gap: 0.15em;
+}
+
+.makeup li {
+  display: grid;
+  grid-template-columns: 5.7em minmax(3em, 1fr) 4em;
+  align-items: center;
+  gap: 0.6em;
+}
+
+.makeup output {
+  text-align: right;
+}
+
+/* Over the map there is only room for the numbers. */
+.details .makeup {
+  grid-template-columns: repeat(auto-fill, minmax(5.7em, 1fr));
+  gap: 0.2em 0.6em;
+}
+
+.details .makeup li {
+  grid-template-columns: auto;
+  gap: 0;
+}
+
+.details .makeup .bar {
+  display: none;
+}
+
+.details .makeup span {
+  color: var(--grey);
+}
+
+.details .makeup output {
+  text-align: left;
+}
+
+.rock-details {
+  display: grid;
+  gap: 0.5em;
+}
+
+/* Navigation */
+
+.nav {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 0.8fr) minmax(0, 1fr);
+}
+
+.nav > .title {
+  grid-column: 1 / -1;
+  padding: 0.35em 0.6em;
+  border-bottom: 1px solid var(--line);
+}
+
+.nav h3 {
+  color: var(--grey);
+}
+
+.nav > section {
+  display: grid;
+  align-content: start;
+  gap: 0.5em;
+  padding: 0.4em 0.6em;
+  overflow: hidden auto;
+  border-left: 1px solid var(--line);
+}
+
+.nav .readings {
+  grid-template-columns: 1fr;
+}
+
+.side-list {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.side-list .choices .key {
+  border-width: 0 0 1px;
+}
+
+.side-list .choices .key + .key {
+  border-left: 1px solid var(--line);
+}
+
+.side-list .list {
+  overflow: hidden auto;
+}
+
+/* What a station buys and sells. */
+.prices li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4.7em 4.7em;
+  gap: 0.4em;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.prices li > :first-child {
+  overflow: hidden;
+  text-align: left;
+}
+
+.prices .heads {
+  border: 0;
+  padding: 0;
+}
+
+.side-list li button {
+  display: grid;
+  grid-template-columns: 1fr auto 5.2em;
+  align-items: center;
+  gap: 0.15em 0.6em;
+  width: 100%;
+  padding: 0.3em 0.6em;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+
+.side-list small {
+  color: var(--grey);
+}
+
+.side-list .made-of {
+  grid-column: 1 / -1;
+}
+
+.side-list li output {
+  text-align: right;
+}
+
+.side-list li button:hover {
+  background: color-mix(in srgb, var(--cyan) 18%, black);
+}
+
+.side-list li .picked {
+  box-shadow: inset 0 0 0 1px var(--white);
+}
+
+/* Cargo */
+
+.cargo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.cargo .summary:first-child {
+  grid-template-columns: 2fr 1fr;
+}
+
+.cargo .summary:last-child {
+  grid-template-columns: repeat(auto-fill, minmax(6.6em, 1fr));
+  grid-auto-flow: row;
+  padding: 0.2em 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+
+.cargo .summary:last-child > div {
+  padding: 0.1em 0.6em;
+  border: 0;
+}
+
+.cargo .summary:last-child output {
+  font-size: inherit;
+}
+
+.cargo .summary span {
+  color: var(--grey);
+}
+
+.cargo .list {
+  overflow: hidden auto;
+}
+
+.cargo li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 5em 4.4em;
+  align-items: center;
+  gap: 0 0.9em;
+  padding: 0.35em 0.6em;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+
+.cargo li output {
+  text-align: right;
+}
+
+.cargo li .key {
+  grid-row: 1 / 3;
+  grid-column: 4;
+}
+
+.cargo li small {
+  grid-row: 2;
+  grid-column: 1 / 4;
+  overflow: hidden;
+  color: var(--grey);
+  text-overflow: ellipsis;
+}
+
+/* Docking */
+
+.dock {
+  display: grid;
+}
+
+.hosts,
+.tied .list,
+.industry .list {
+  overflow: hidden auto;
+}
+
+.hosts .list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5.4em 9em auto;
+  align-items: center;
+  gap: 0.9em;
+  padding: 0.35em 0.6em;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+
+.hosts output {
+  text-align: right;
+}
+
+.hosts .group {
+  flex-wrap: nowrap;
+}
+
+.tied {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  min-height: 0;
+}
+
+.tied > .title {
+  gap: 1.2em;
+  padding: 0.35em 0.6em;
+}
+
+.tied .title output {
+  flex: none;
+}
+
+.tied .title .key {
+  margin-left: auto;
+}
+
+.tied .choices .key {
+  padding: 0;
+  border-right-width: 0;
+  border-left-width: 0;
+}
+
+.heads,
+.tied li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4.6em 4.6em 7.2em 7.2em;
+  align-items: center;
+  gap: 0 0.5em;
+  padding: 0.2em 0.6em;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+
+/* What a trader has isn't known, and its prices need the room. */
+.trades .heads,
+.trades li {
+  grid-template-columns: minmax(0, 1fr) 4.6em 8.4em 8.4em;
+}
+
+.heads {
+  color: var(--grey);
+  text-align: right;
+}
+
+.tied li output {
+  text-align: right;
+}
+
+.tied li .key {
+  min-height: 1.6em;
+  padding: 0;
+}
+
+.tied li small {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  color: var(--grey);
+  text-overflow: ellipsis;
+}
+
+.tied li small:empty {
+  display: none;
+}
+
+/* Industry */
+
+.industry {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.industry .summary span,
+.industry .summary small,
+.industry li small {
+  color: var(--grey);
+}
+
+.industry .summary small {
+  min-height: 1.25em;
+}
+
+.industry .list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 0.25em 0.9em;
+  padding: 0.35em 0.6em;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+
+.industry .list li > small {
+  grid-area: 2 / 1;
+}
+
+.industry .list li > :nth-child(3) {
+  grid-area: 1 / 2;
+  text-align: right;
+}
+
+.industry .list li > :nth-child(4) {
+  grid-area: 2 / 2;
+  text-align: right;
+}
+
+.industry .list li > .stepper {
+  grid-area: 1 / 3 / 3 / 4;
+}
+
+.industry .list li > .remove {
+  grid-area: 1 / 4 / 3 / 5;
+  min-width: 1.9em;
+  padding: 0;
+}
+
+.industry .list li > .bar {
+  grid-column: 1 / -1;
+}
+
+.industry select {
+  flex: 1 1 12em;
+}
+
+/* Corporation */
+
+.corporation {
+  padding: 0.5em 0.6em;
+}
+
+.corporation .readings {
+  grid-template-columns: 1fr;
+  gap: 0.5em;
+}
+
 /* Autopilot */
 
 .autopilot {
   display: grid;
   align-content: start;
   gap: 0.3em;
-  overflow: auto;
+  overflow: hidden auto;
 }
 
 .autopilot section:not(.title) {
@@ -488,6 +939,16 @@ input:focus-visible {
   gap: 0.35em 1em;
 }
 
+.trip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.4em, 1fr));
+  gap: 0.35em 1em;
+}
+
+.trip span {
+  color: var(--grey);
+}
+
 .settings label {
   display: flex;
   align-items: center;
@@ -523,7 +984,8 @@ input:focus-visible {
 
 .summary {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   border-bottom: 1px solid var(--line);
 }
 
@@ -538,11 +1000,13 @@ input:focus-visible {
 
 .summary output {
   font-size: 1.35em;
+  white-space: nowrap;
 }
 
 .columns {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(5.6em, 1fr);
   min-height: 0;
 }
 
@@ -622,12 +1086,12 @@ input:focus-visible {
 .weapons {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  overflow: auto;
+  overflow: hidden auto;
 }
 
 .switches li {
   display: grid;
-  grid-template-columns: 6em 1fr auto;
+  grid-template-columns: 6.8em 1fr auto;
   align-items: center;
   gap: 0.9em;
   padding: 0.35em 0.6em;
@@ -652,7 +1116,7 @@ input:focus-visible {
 
 .guns li {
   display: grid;
-  grid-template-columns: 1fr auto 4em;
+  grid-template-columns: 1fr auto 3.4em 4em;
   align-items: center;
   gap: 0 1.2em;
   padding: 0 0.6em;
@@ -684,7 +1148,7 @@ input:focus-visible {
 }
 
 .log {
-  overflow: auto;
+  overflow: hidden auto;
   border-left: 1px solid var(--line);
 }
 
@@ -708,7 +1172,7 @@ input:focus-visible {
 
 .coolant {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-rows: minmax(0, 1fr) auto;
 }
 
 .electrical {
@@ -716,7 +1180,6 @@ input:focus-visible {
   grid-template-rows: auto minmax(0, 1fr);
 }
 
-.loops,
 .supply {
   display: grid;
   grid-auto-flow: column;
@@ -724,7 +1187,6 @@ input:focus-visible {
   border-bottom: 1px solid var(--line);
 }
 
-.loops li,
 .supply li {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -734,23 +1196,71 @@ input:focus-visible {
   white-space: nowrap;
 }
 
-.loops li + li,
 .supply li + li {
   border-left: 1px solid var(--line);
 }
 
-.loops p {
+.tanks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15em, 1fr));
+}
+
+.tanks section {
+  display: grid;
+  align-content: start;
+  gap: 0.25em;
+  min-width: 0;
+  padding: 0.4em 0.5em 0.5em;
+  border: solid var(--line);
+  border-width: 0 1px 1px 0;
+}
+
+.tanks p {
   display: flex;
   justify-content: space-between;
   gap: 0.6em;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
-.loops .bar {
-  margin: 0.15em 0 0.2em;
+.lines {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11.8em, 1fr));
+  gap: 0.3em;
+  margin-top: 0.15em;
+}
+
+.lines .key {
+  display: flex;
+  gap: 0.5em;
+  align-items: baseline;
+  justify-content: space-between;
+  min-height: 0;
+  padding: 0.2em 0.4em;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.lines .key > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lines small {
+  font-size: 0.85em;
+}
+
+.coolant table {
+  height: auto;
+}
+
+.coolant .keys {
+  align-items: center;
+  justify-content: space-between;
 }
 
 .scroll {
-  overflow: auto;
+  overflow: hidden auto;
 }
 
 table {
@@ -786,6 +1296,10 @@ td:last-child {
   padding-right: 0.6em;
 }
 
+td {
+  height: 1.5em;
+}
+
 tbody tr:hover {
   background: color-mix(in srgb, var(--cyan) 14%, black);
 }
@@ -800,11 +1314,6 @@ tbody tr:hover {
   min-width: 4em;
   min-height: 0;
   padding: 0 0.3em;
-}
-
-.hull {
-  padding: 0.3em 0.6em;
-  border-top: 1px solid var(--line);
 }
 
 /* Damage */
@@ -830,7 +1339,7 @@ tbody tr:hover {
   grid-area: 1 / 2 / 3 / 3;
   border-left: 1px solid var(--line);
   grid-auto-rows: minmax(1.15em, 1fr);
-  overflow: auto;
+  overflow: hidden auto;
 }
 
 .damage .list button {
@@ -850,7 +1359,7 @@ tbody tr:hover {
   text-align: left;
 }
 
-.damage .list button:hover {
+.damage .list button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--cyan) 25%, black);
 }
 
@@ -864,8 +1373,14 @@ tbody tr:hover {
 }
 
 .detail {
-  height: 6em;
-  overflow: auto;
+  min-height: 3.4em;
+  max-height: 13em;
+  overflow: hidden auto;
+}
+
+.facts-box .facts {
+  grid-template-columns: repeat(auto-fit, minmax(15em, 1fr));
+  margin-top: 0.3em;
 }
 
 .damage .keys {
@@ -888,68 +1403,512 @@ tbody tr:hover {
   }
 }
 
+/* Small windows: nothing scrolls sideways, so these have to get narrower. */
+@container (max-width: 330px) {
+  .rock-details .readings {
+    font-size: 0.9em;
+  }
+
+  .coolant table {
+    font-size: 0.87em;
+  }
+
+  .coolant :is(th, td) {
+    padding-inline: 0.25em;
+  }
+
+  .hosts .list > li {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    row-gap: 0.3em;
+  }
+
+  .hosts .group {
+    grid-column: 1 / -1;
+    justify-content: end;
+  }
+}
+
+/* Panels that are made again for every design sit in one of these. */
+.whole > * {
+  height: 100%;
+}
+
 /* Ships */
 
 .ships {
   display: grid;
-  grid-auto-rows: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
 }
 
-.ships button {
+.ships .list {
   display: grid;
-  grid-template: 1fr 1fr / 2.6em 1.15fr 1fr 1fr 1fr;
+  grid-auto-rows: minmax(0, 1fr);
+  overflow: hidden auto;
+}
+
+/* There can be a dozen of them. */
+.ships.many .list {
+  grid-auto-rows: minmax(3.7em, auto);
+  align-content: start;
+}
+
+.ships .row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0 0.7em;
-  padding: 0.4em 0.6em;
+}
+
+.ships .row + .row {
+  border-top: 1px solid var(--line);
+}
+
+.ships .row > .group {
+  flex-wrap: nowrap;
+  padding: 0 0.5em 0 0.2em;
+}
+
+.ships .remove {
+  min-width: 1.9em;
+  padding: 0;
+}
+
+.pick {
+  display: grid;
+  grid-template-columns: 2.2em minmax(0, 1fr);
+  align-content: center;
+  align-items: center;
+  gap: 0.15em 0.4em;
+  height: 100%;
+  padding: 0.3em 0.6em;
+  overflow: hidden;
   text-align: left;
   white-space: nowrap;
 }
 
-.ships button + button {
-  border-top: 1px solid var(--line);
-}
-
-.ships b {
+.pick b {
   grid-row: 1 / 3;
-  font-size: 2.1em;
+  font-size: 1.9em;
   color: var(--cyan);
 }
 
-.ships .name {
-  grid-column: 2 / 3;
+.pick .line {
+  display: flex;
+  gap: 0.9em;
+  align-items: baseline;
 }
 
-.ships .doing {
-  grid-column: 3 / -1;
-  grid-row: 1;
+.pick .doing {
+  flex: 1;
   overflow: hidden;
   text-align: right;
+  text-overflow: ellipsis;
 }
 
-.ships .cell {
-  display: grid;
-  overflow: hidden;
+.pick .cell {
+  display: flex;
+  gap: 0.4em;
+  align-items: baseline;
 }
 
-.ships .cell:nth-of-type(3) {
-  grid-column: 2;
-}
-
-.ships small {
+.pick small {
   font-size: 0.85em;
   color: var(--grey);
 }
 
-.ships button:hover {
+.pick:hover {
   background: color-mix(in srgb, var(--cyan) 18%, black);
 }
 
-.ships .piloted {
+.pick.piloted {
   box-shadow: inset 4px 0 0 var(--green);
 }
 
-.ships .piloted b {
+.pick.piloted b {
   color: var(--green);
+}
+
+.pick.enemy :is(b, .name) {
+  color: var(--red);
+}
+
+.ships select {
+  width: 15em;
+}
+
+/* The ship editor */
+
+.editor {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  /* The picture of the ship needs the room more than the words do. */
+  font-size: clamp(10px, 1.5cqw, 14px);
+}
+
+.editor-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35em 0.8em;
+  padding: 0.35em 0.5em;
+  border-bottom: 1px solid var(--line);
+}
+
+.editor-bar .end {
+  margin-left: auto;
+}
+
+.editor input {
+  min-height: 1.9em;
+  padding: 0 0.4em;
+  border-color: var(--cyan);
+}
+
+/* It gives way when the keys beside it need the room. */
+.design-name {
+  flex: 1 1 8em;
+  max-width: 14em;
+}
+
+.design-name input {
+  width: 100%;
+}
+
+.bench {
+  display: grid;
+  grid-template: minmax(0, 1fr) / auto minmax(0, 1fr) auto;
+  min-height: 0;
+}
+
+.middle {
+  position: relative;
+  grid-area: 1 / 2;
+  min-width: 0;
+}
+
+.viewport {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.viewport :is(.view, .overlay) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.readout {
+  position: absolute;
+  bottom: 0.4em;
+  left: 0.5em;
+  font-size: 1.15em;
+  white-space: pre;
+  pointer-events: none;
+}
+
+.tools,
+.palette {
+  display: grid;
+  align-content: start;
+  gap: 0.3em;
+  padding: 0.4em;
+  overflow: hidden auto;
+  border-right: 1px solid var(--line);
+}
+
+.tools .key {
+  text-align: left;
+}
+
+.palette {
+  gap: 0;
+}
+
+.palette details {
+  border-bottom: 1px solid var(--line);
+}
+
+.palette details[open] {
+  padding-bottom: 0.3em;
+}
+
+.palette summary {
+  padding: 0.3em;
+  cursor: pointer;
+}
+
+.palette summary:hover {
+  background: color-mix(in srgb, var(--cyan) 20%, black);
+}
+
+.palette button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0.12em 0.3em;
+  text-align: left;
+  color: var(--cyan);
+  white-space: nowrap;
+}
+
+.palette button:hover {
+  background: color-mix(in srgb, var(--cyan) 20%, black);
+}
+
+.palette button.lit {
+  color: var(--black);
+  background: var(--cyan);
+}
+
+.palette i {
+  width: 0.7em;
+  height: 0.7em;
+}
+
+.palette small {
+  color: var(--grey);
+}
+
+.palette .lit small {
+  color: inherit;
+}
+
+.side {
+  display: grid;
+  align-content: start;
+  gap: 0.7em;
+  width: 16.5em;
+  padding: 0.5em 0.6em;
+  overflow: hidden auto;
+  border-left: 1px solid var(--line);
+}
+
+.side .readings {
+  grid-template-columns: 1fr;
+}
+
+.side h3 {
+  color: var(--grey);
+}
+
+.side section {
+  display: grid;
+  gap: 0.35em;
+}
+
+.side > output {
+  white-space: pre-line;
+}
+
+.editor .stepper output {
+  color: var(--white);
+}
+
+.side input {
+  width: 100%;
+}
+
+.problems {
+  display: grid;
+  justify-items: start;
+  gap: 0.15em;
+}
+
+.problems button {
+  padding: 0;
+  text-align: left;
+}
+
+.problems button:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.problems button:disabled {
+  cursor: default;
+}
+
+.popup {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  max-height: 100%;
+  overflow: hidden auto;
+  background: var(--black);
+  border: 1px solid var(--white);
+}
+
+.popup > .key {
+  border: 0;
+  text-align: left;
+}
+
+.popup .palette {
+  border: 0;
+}
+
+/* The pages of a configuration sit below the ship. */
+.bench[data-stage='config'] {
+  grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.bench[data-stage='config'] .middle {
+  grid-area: 1 / 1;
+}
+
+.config {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+  border-top: 1px solid var(--line);
+}
+
+.tabs {
+  display: flex;
+  gap: 0.35em;
+  padding: 0.4em 0.5em;
+}
+
+.config-body {
+  display: grid;
+  align-content: start;
+  gap: 0.6em;
+  padding: 0 0.5em 0.5em;
+  overflow: hidden auto;
+}
+
+.config-body table {
+  height: auto;
+}
+
+.config-body :is(th, td) {
+  padding: 0.12em 0.3em;
+  text-align: left;
+}
+
+.config-body .picked {
+  background: color-mix(in srgb, var(--white) 12%, black);
+}
+
+.config-body :is(input, select) {
+  width: 100%;
+  min-height: 1.7em;
+}
+
+.config-body td .key {
+  min-width: 2em;
+  min-height: 1.7em;
+  padding: 0 0.4em;
+}
+
+.config-body td .group {
+  flex-wrap: nowrap;
+}
+
+.load {
+  display: flex;
+  gap: 0.7em;
+}
+
+.power-order td:nth-child(2) {
+  width: 100%;
+}
+
+.power-order .grip {
+  cursor: grab;
+}
+
+.chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11.5em, 1fr));
+  gap: 0.3em;
+}
+
+.chips .key {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5em;
+  overflow: hidden;
+}
+
+.setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35em 0.9em;
+}
+
+.setting h3 {
+  min-width: 8em;
+  color: var(--grey);
+}
+
+.setting h3 ~ h3 {
+  min-width: 0;
+}
+
+.config-body .setting select {
+  width: 14em;
+}
+
+.saved-designs,
+.key-page {
+  overflow: hidden auto;
+  padding: 0.5em;
+}
+
+.saved-designs li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5em 5.5em 5em;
+  align-items: center;
+  gap: 0.6em;
+  border-bottom: 1px solid var(--line);
+}
+
+.saved-designs small {
+  color: var(--grey);
+}
+
+.saved-designs .name {
+  border: 0;
+  text-align: left;
+}
+
+.saved-designs .name.open {
+  color: var(--green);
+}
+
+.saved-designs .small {
+  justify-self: start;
+}
+
+.key-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20em, 1fr));
+  gap: 1.5em 2.5em;
+  padding: 0.5em;
+}
+
+.key-list > div {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-content: start;
+  gap: 0.25em 1.2em;
+}
+
+.key-list :is(dt, dd) {
+  margin: 0;
+  white-space: pre;
+}
+
+.key-list dt {
+  color: var(--cyan);
 }
 
 /* Before the match */
@@ -958,7 +1917,7 @@ tbody tr:hover {
   display: grid;
   place-items: center;
   height: 100%;
-  overflow: auto;
+  overflow: hidden auto;
   padding: 1rem;
 }
 
@@ -995,37 +1954,83 @@ tbody tr:hover {
   flex: 1;
 }
 
-.front input {
-  min-width: 0;
-  padding: 0 0.8rem;
-  font: inherit;
-  text-transform: uppercase;
-  color: var(--green);
-  background: var(--black);
-  border: 1px solid var(--white);
+.choices {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
 }
 
-.front input::placeholder {
-  color: var(--grey);
+.choices .key + .key {
+  border-left: 0;
 }
 
 .lobby-code {
   color: var(--green);
 }
 
+.sides,
+.fleet {
+  display: grid;
+  align-content: start;
+  gap: 0.6rem;
+}
+
+.fleets.two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.6rem;
+}
+
+/* Two lists side by side need more room. */
+.front-box:has(.sides:not([hidden]) .two) {
+  width: min(56rem, 100%);
+}
+
+.fleet header {
+  display: flex;
+  justify-content: space-between;
+}
+
+.fleet li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.25rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.fleet select {
+  flex: 1;
+}
+
+.fleet .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fleet .stepper output {
+  min-width: 2.4em;
+}
+
+.fleet .stepper .key {
+  min-width: 2.2rem;
+  min-height: 2.2rem;
+  padding: 0;
+}
+
 .seats li {
   display: grid;
-  grid-template-columns: 6rem 4rem 1fr;
+  grid-template-columns: 6rem minmax(0, 1fr) auto;
+  gap: 1rem;
   padding: 0.5rem 0;
   border-top: 1px solid var(--line);
 }
 
-.seats li > :last-child {
-  text-align: right;
-}
-
 .seats .you {
-  color: var(--green);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .offline,

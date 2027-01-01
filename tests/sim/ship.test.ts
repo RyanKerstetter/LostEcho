@@ -2,18 +2,29 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { performance } from '../../src/sim/components/condition.ts'
 import { FORWARD, fromAxisAngle, rotate, toRotationVector, multiply, conjugate, UP } from '../../src/sim/math/quat.ts'
+import { getPartOfKind } from '../../src/sim/components/parts.ts'
 import { createRng } from '../../src/sim/math/rng.ts'
 import { length, normalize, vec3 } from '../../src/sim/math/vec3.ts'
-import { type Component, componentsOf, createShip, findComponent, massOf, type Ship } from '../../src/sim/ship.ts'
+import {
+  canThrust,
+  type Component,
+  componentsOf,
+  createShip,
+  findComponent,
+  massOf,
+  type Ship,
+} from '../../src/sim/ship.ts'
+import { BRAWLER } from '../../src/sim/ships/brawler.ts'
 import { stepShip } from '../../src/sim/stepShip.ts'
 import { infraredSignature } from '../../src/sim/systems/heat.ts'
+import { deltaVLeft } from '../../src/sim/systems/thrusters.ts'
 import type { ComponentKind } from '../../src/sim/components/kinds.ts'
 
 const G = 9.80665
 const DT = 0.05
 const rng = createRng(1)
 
-const newShip = () => createShip({ id: 1, team: 0, number: 1, design: 'brawler', position: vec3(0, 0, 0) })
+const newShip = () => createShip({ id: 1, team: 0, number: 1, design: BRAWLER, position: vec3(0, 0, 0) })
 const run = (ship: Ship, seconds: number, each?: () => void) => {
   for (let i = 0; i < Math.round(seconds / DT); i++) {
     stepShip(ship, DT, rng)
@@ -32,37 +43,64 @@ const near = (actual: number, expected: number, tolerance: number, what = 'value
   assert.ok(Math.abs(actual - expected) <= tolerance, `${what} ${actual} is not within ${tolerance} of ${expected}`)
 
 describe('thrusters', () => {
-  it('each give half a g, along the nose', () => {
+  const THRUST_N = getPartOfKind('thruster-600', 'thruster').maxThrustN
+  const TANK_KG = getPartOfKind('tank-20', 'tank').capacityKg
+
+  it('each push with all their thrust, along the nose', () => {
     const ship = newShip()
     turnOn(ship, 1)
+    const before = massOf(ship)
     run(ship, 10)
-    near(ship.velocity.z, -0.5 * G * 10, 0.5, 'speed along the nose')
+    // It gets lighter as it burns.
+    const mass = (before + massOf(ship)) / 2
+    near(ship.velocity.z, (-THRUST_N / mass) * 10, 0.01, 'speed along the nose')
     near(Math.hypot(ship.velocity.x, ship.velocity.y), 0, 1e-6, 'sideways speed')
   })
 
-  it('still give half a g each when most of the propellant is gone', () => {
+  it('give a lighter ship more speed', () => {
     const ship = newShip()
     for (const tank of componentsOf(ship, 'tank')) tank.state.propellantKg = 2000
     turnOn(ship, 1, 2, 3, 4)
+    const before = massOf(ship)
     run(ship, 1)
-    near(length(ship.velocity), 2 * G, 0.1, 'speed after one second at 2 g')
+    near(length(ship.velocity), (8 * THRUST_N) / (before + massOf(ship)), 0.05, 'speed after one second')
+    assert.ok(length(ship.velocity) > 4 * G, 'twice as much as with full tanks')
   })
 
-  it('never run out of propellant, however long they burn', () => {
+  it('use up propellant: as much as their exhaust needs to carry the push', () => {
     const ship = newShip()
-    near(massOf(ship), 120_000, 1)
-    turnOn(ship, 1, 2, 3, 4)
-    run(ship, 600)
-    near(length(ship.velocity), 2 * G * 600, 5, 'speed after ten minutes at 2 g')
-    near(massOf(ship), 120_000, 1)
+    const mass = massOf(ship)
+    turnOn(ship, 1)
+    run(ship, 10)
+    const { exhaustVelocityMps } = part(ship, 'thruster', 'thruster-1').spec
+    near(mass - massOf(ship), (THRUST_N / exhaustVelocityMps) * 10, 1, 'propellant used')
+    near(part(ship, 'tank', 'tank-1').state.propellantKg, TANK_KG - (mass - massOf(ship)), 1, 'from its own tank')
   })
 
-  it('stop when their own tank has leaked dry, while the others carry on', () => {
+  it('can change the speed by just as much as was left in the tanks, and then stop', () => {
+    const ship = newShip()
+    const left = deltaVLeft(ship)
+    near(left, 3530 * Math.log(massOf(ship) / (massOf(ship) - 4 * TANK_KG)), 1, 'before')
+    turnOn(ship, 1, 2, 3, 4)
+    run(ship, 60)
+    near(length(ship.velocity) + deltaVLeft(ship), left, 5, 'on the way')
+    run(ship, 90)
+    near(length(ship.velocity), left, 5, 'at the end')
+    assert.equal(deltaVLeft(ship), 0)
+    assert.equal(length(ship.acceleration), 0)
+    assert.equal(canThrust(ship, part(ship, 'thruster', 'thruster-1')), false)
+  })
+
+  it('go on with what is in the other tanks when their own is empty', () => {
     const ship = newShip()
     part(ship, 'tank', 'tank-1').state.propellantKg = 0
-    turnOn(ship, 1, 2)
+    part(ship, 'tank', 'tank-3').state.propellantKg = 9000
+    part(ship, 'tank', 'tank-4').integrity = 0
+    turnOn(ship, 1)
     run(ship, 1)
-    near(length(ship.velocity), 0.5 * G, 0.05, 'speed from one working thruster')
+    assert.ok(length(ship.velocity) > 5, 'it still pushes')
+    near(part(ship, 'tank', 'tank-2').state.propellantKg, TANK_KG - 212, 1, 'it takes from the fullest')
+    near(part(ship, 'tank', 'tank-3').state.propellantKg, 9000, 1e-6, 'and leaves the others')
   })
 })
 

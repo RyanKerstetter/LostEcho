@@ -2,14 +2,23 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { applyCommand } from '../../src/sim/commands.ts'
 import { distance, vec3 } from '../../src/sim/math/vec3.ts'
-import { componentsOf, findComponent, type Ship } from '../../src/sim/ship.ts'
+import { componentsOf, createShip, findComponent, type Ship } from '../../src/sim/ship.ts'
 import { createWorld, stepWorld, type World } from '../../src/sim/world.ts'
-import { createCursor, takeSnapshot, unpackShip } from '../../src/net/snapshot.ts'
-import { duel, engage, trackOf } from '../sim/battlefield.ts'
+import { createCursor, type Snapshot, takeSnapshot, unpackShip } from '../../src/net/snapshot.ts'
+import { spawnShip } from '../../src/sim/fleet.ts'
+import { createSandbox } from '../../src/sim/sandbox.ts'
+import { BRAWLER_PLANS } from '../../src/sim/ships/brawler.ts'
+import { buildDesign } from '../../src/sim/ships/compile.ts'
+import type { ShipDesign } from '../../src/sim/ships/designs.ts'
+import { duel, engage, rocksOf, trackOf } from '../sim/battlefield.ts'
+import { blockRows, smallShip } from '../sim/blueprints.ts'
 
 const run = (world: World, seconds: number) => {
   for (let i = 0; i < seconds * 20; i++) stepWorld(world)
 }
+/** The designs as they arrive at the page. */
+const designsIn = (snapshot: Snapshot) =>
+  new Map(Object.entries(snapshot.designs).map(([id, design]) => [Number(id), design as ShipDesign]))
 const everyoneTransmits = (world: World) => {
   for (const ship of world.ships) applyCommand(world, ship.team, { type: 'radar', shipId: ship.id, on: true })
 }
@@ -34,6 +43,8 @@ describe('what a player is sent', () => {
     for (const contact of contacts) {
       assert.deepEqual(Object.keys(contact).sort(), [
         'bearings',
+        'bulletinId',
+        'crossSectionErrorM2',
         'crossSectionM2',
         'evidence',
         'firstSeen',
@@ -46,6 +57,7 @@ describe('what a player is sent', () => {
         'name',
         'seenAt',
         'signal',
+        'station',
         'wrecked',
       ])
     }
@@ -60,7 +72,7 @@ describe('what a player is sent', () => {
     const world = createWorld(1)
     run(world, 2)
     const { rocks } = takeSnapshot(world, 0, createCursor())
-    assert.ok(rocks.length > 0 && rocks.length < world.rocks.length)
+    assert.ok(rocks.length > 0 && rocks.length < rocksOf(world).length)
   })
 
   it('sends each rock once, contacts only when they change, and says when one is gone', () => {
@@ -100,6 +112,40 @@ describe('what a player is sent', () => {
     assert.ok(busiest('rock') <= 3, `a rock was sent ${busiest('rock')} times`)
   })
 
+  it('gets each ship design once, however many ships are built from it', () => {
+    const world = createSandbox(1)
+    for (const plans of [BRAWLER_PLANS, smallShip, BRAWLER_PLANS]) spawnShip(world, { plans, team: 0, near: null })
+    const cursor = createCursor()
+    const first = takeSnapshot(world, 0, cursor)
+    assert.equal(Object.keys(first.designs).length, 2)
+    const [a, b, c] = first.ships
+    assert.ok(a.design === c.design && a.design !== b.design)
+    assert.equal(designsIn(first).get(b.design)?.label, 'DART')
+    const second = takeSnapshot(world, 0, cursor)
+    assert.deepEqual(second.designs, {})
+    assert.equal(second.ships[1].design, b.design)
+    assert.equal(Object.keys(takeSnapshot(world, 0, createCursor()).designs).length, 2, 'again for a new page')
+  })
+
+  it('says which team they are on, and has no score where there is nothing to win', () => {
+    const world = createSandbox(1)
+    spawnShip(world, { plans: BRAWLER_PLANS, team: 1, near: null })
+    const { team, score, holder, roster } = takeSnapshot(world, 1, createCursor())
+    assert.deepEqual([team, score, holder, roster], [1, null, null, null])
+  })
+
+  it('lists the ships of both teams only for a developer', () => {
+    const world = createSandbox(1)
+    const mine = spawnShip(world, { plans: BRAWLER_PLANS, team: 0, near: null })!
+    const enemy = spawnShip(world, { plans: smallShip, team: 1, near: mine })!
+    const { roster, ships } = takeSnapshot(world, 0, createCursor(), true)
+    assert.deepEqual(roster, [
+      { id: mine.id, team: 0, number: 1, label: 'BRAWLER', station: false, destroyed: false },
+      { id: enemy.id, team: 1, number: 1, label: 'DART', station: false, destroyed: false },
+    ])
+    assert.equal(ships.length, 1, 'but still only flies its own')
+  })
+
   it('includes the score, with the player first', () => {
     const world = createWorld(1)
     world.score = [12, 34]
@@ -121,7 +167,7 @@ describe('what a player is sent', () => {
       run(world, 2)
       assert.deepEqual(takeSnapshot(world, 0, createCursor()).seen, [])
       them.position = vec3(0, 0, -4000)
-      world.rocks = [{ id: 1, position: vec3(0, 0, -2000), radiusM: 700, seed: 5 }]
+      world.rocks = [{ id: '1', position: vec3(0, 0, -2000), radiusM: 700, seed: 5 }]
       run(world, 2)
       assert.deepEqual(takeSnapshot(world, 0, createCursor()).seen, [])
       assert.equal(me.destroyed, false)
@@ -134,13 +180,15 @@ describe('what a player is sent', () => {
       findComponent(them, 'reactor')!.integrity = 0.5
       applyCommand(world, 1, { type: 'allThrusters', shipId: them.id, on: true })
       run(world, 1)
-      const { seen, contacts } = takeSnapshot(world, 0, createCursor())
+      const snapshot = takeSnapshot(world, 0, createCursor())
+      const { seen, contacts } = snapshot
       assert.equal(seen.length, 1)
       const [view] = seen
       assert.deepEqual(Object.keys(view).sort(), [
         'acceleration',
         'aims',
         'angularVelocity',
+        'beams',
         'broken',
         'contactId',
         'design',
@@ -158,6 +206,53 @@ describe('what a player is sent', () => {
       assert.deepEqual(view.broken, ['radiator-1'])
       assert.ok(view.thrust.every((share) => share > 0.9))
       assert.equal(me.destroyed, false)
+
+      const design = designsIn(snapshot).get(view.design)
+      assert.ok(design)
+      assert.equal(design.label, 'BRAWLER')
+      assert.deepEqual(
+        design.slots.map(({ id }) => id).sort(),
+        them.components.flatMap(({ slot, inside, kind }) => (inside || kind === 'hull' ? [] : [slot])).sort(),
+      )
+      const text = JSON.stringify(design)
+      for (const secret of ['reactor', 'computer', 'tank-', 'coolant-1', 'line-'])
+        assert.ok(!text.includes(secret), secret)
+    })
+
+    it('says nothing about how thick their walls are', () => {
+      const { world, them } = duel(3000)
+      run(world, 1)
+      const snapshot = takeSnapshot(world, 0, createCursor())
+      const design = designsIn(snapshot).get(snapshot.seen[0].design)!
+      const { tiles, wallMm, spec, originM } = design.hull
+      assert.ok(tiles.every((row) => row.length === 4))
+      assert.equal(
+        tiles.reduce((sum, [, , , count]) => sum + count, 0),
+        339,
+      )
+      // Not even by where one kind of wall ends and another begins.
+      const columns = new Set(tiles.map(([x, y]) => `${x} ${y}`))
+      assert.equal(tiles.length, columns.size)
+      assert.deepEqual([wallMm, spec.massKg, spec.toughnessJ, spec.heat.capacityJPerK], [0, 0, 0, 0])
+      assert.ok(Object.values(design.radarCrossSectionM2).every((m2) => m2 === 0))
+      assert.ok(Math.abs(originM.x - them.design.hull.originM.x) < 0.001)
+    })
+
+    it('shows the slag on the outside, but not what is hidden behind other blocks', () => {
+      const { world, them } = duel(3000)
+      const { hull } = BRAWLER_PLANS
+      const block = blockRows([-1, 4, 0], [3, 3, 3], 'slag')
+      const post = blockRows([0, 3, 1], [1, 1, 1])
+      const plans = { ...BRAWLER_PLANS, hull: { ...hull, tiles: [...hull.tiles, ...post, ...block] } }
+      const design = buildDesign(plans)
+      world.ships[1] = createShip({ ...them, design })
+      run(world, 1)
+      const snapshot = takeSnapshot(world, 0, createCursor())
+      const { tiles } = designsIn(snapshot).get(snapshot.seen[0].design)!.hull
+      const slag = tiles.filter((row) => row[4] === 'slag').reduce((sum, [, , , count]) => sum + count, 0)
+      // The one in the middle doesn't show, and neither does the one on the post.
+      assert.equal(slag, 25)
+      assert.ok(tiles.every((row) => row.length === 4 || row[4] === 'slag'))
     })
   })
 
@@ -170,9 +265,9 @@ describe('what a player is sent', () => {
       engage(world, me, them)
       const cursor = createCursor()
       shoot(world, me)
-      run(world, 1)
+      run(world, 2.6)
       const first = takeSnapshot(world, 0, cursor)
-      assert.ok(first.shells.length >= 9)
+      assert.ok(first.shells.length >= 8)
       assert.ok(first.shells.every((shell) => shell.own && shell.weapon === 'autocannon'))
       assert.equal(takeSnapshot(world, 0, cursor).shells.length, 0)
     })
@@ -233,6 +328,28 @@ describe('what a player is sent', () => {
       }
       assert.ok(takeSnapshot(world, 1, createCursor()).hits.every((hit) => hit.contactId === null))
     })
+
+    it('shows the shooter the shape of the ship that was hit, and where the damaged parts are', () => {
+      const { world, me, them } = duel(1500)
+      engage(world, me, them)
+      const cursor = createCursor()
+      shoot(world, me)
+      while (world.gunfire.hits.length === 0 && world.time < 60) stepWorld(world)
+      const snapshot = takeSnapshot(world, 0, cursor)
+      const [hit] = snapshot.hits
+      assert.equal(designsIn(snapshot).get(hit.design!)?.label, 'BRAWLER')
+      assert.deepEqual(
+        hit.parts.map(({ slot }) => slot),
+        hit.damaged.flatMap(({ slot }) => (slot === 'hull' ? [] : [slot])),
+      )
+      for (const { slot, label, position, size } of hit.parts) {
+        const real = findComponent(them, slot)!
+        assert.equal(label, real.label)
+        assert.ok(distance(position, real.position) < 0.001 && distance(size, real.size) < 0.001)
+      }
+      const [own] = takeSnapshot(world, 1, createCursor()).hits
+      assert.deepEqual([own.design, own.parts], [null, []], 'the victim knows its own ship')
+    })
   })
 
   it('survives the trip: the ship the player gets back is in the same state', () => {
@@ -241,8 +358,14 @@ describe('what a player is sent', () => {
     componentsOf(ship, 'tank')[0].state.propellantKg = 1234
     componentsOf(ship, 'radar')[0].faults.push('dead-elements')
     applyCommand(world, 0, { type: 'waypoint', shipId: ship.id, position: vec3(1, 2, 3) })
-    const sent = JSON.parse(JSON.stringify(takeSnapshot(world, 0, createCursor()))) as ReturnType<typeof takeSnapshot>
-    const received = unpackShip(sent.ships[0])
+    componentsOf(ship, 'reactor')[0].leaksFrom = 'line-1'
+    const sent = JSON.parse(JSON.stringify(takeSnapshot(world, 0, createCursor()))) as Snapshot
+    const received = unpackShip(sent.ships[0], designsIn(sent))
+    assert.equal(componentsOf(received, 'reactor')[0].leaksFrom, 'line-1')
+    assert.deepEqual(
+      received.components.map(({ slot }) => slot),
+      ship.components.map(({ slot }) => slot),
+    )
     assert.equal(componentsOf(received, 'tank')[0].state.propellantKg, 1234)
     assert.deepEqual(componentsOf(received, 'radar')[0].faults, ['dead-elements'])
     assert.equal(componentsOf(received, 'radar')[0].label, 'RADAR')

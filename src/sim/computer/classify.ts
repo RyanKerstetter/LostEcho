@@ -29,19 +29,25 @@ type Known = Pick<Track, 'echo' | 'radio' | 'infrared' | 'moved' | 'seen' | 'est
 /** The speed must be known at least this well before something is called a rock. */
 const SPEED_KNOWN_MPS = 60
 
+/** The computer's best guess alone. This is asked for so often that it has to be quick. */
+export function guessOf({ echo, radio, infrared, moved, seen, estimate }: Known): Classification['guess'] {
+  if (radio !== null || infrared !== null || moved || seen) return 'ship'
+  if (!echo || !estimate) return 'unknown'
+  const isKnown = Math.sqrt(trace(estimate.vv) / 3) < SPEED_KNOWN_MPS
+  return isKnown || isFarAndStill(estimate, echo) ? 'rock' : 'unknown'
+}
+
 export function classify(track: Known): Classification {
-  const { echo, radio, infrared, moved, seen, estimate } = track
-  const evidence = { radar: radio !== null, heat: infrared !== null, moved, seen }
-  const speedKnown = estimate !== null && Math.sqrt(trace(estimate.vv) / 3) < SPEED_KNOWN_MPS
+  const { echo, radio, infrared, moved, seen } = track
   const newest = [
     { signal: 'echo' as const, time: echo?.time ?? -Infinity },
     { signal: 'radio' as const, time: radio?.time ?? -Infinity },
     { signal: 'infrared' as const, time: infrared?.time ?? -Infinity },
   ].reduce((a, b) => (b.time > a.time ? b : a))
   return {
-    guess: Object.values(evidence).includes(true) ? 'ship' : echo && speedKnown ? 'rock' : 'unknown',
+    guess: guessOf(track),
     signal: newest.signal,
-    evidence,
+    evidence: { radar: radio !== null, heat: infrared !== null, moved, seen },
   }
 }
 
@@ -50,9 +56,23 @@ const HARDLY_MOVING_MPS = 8
 /** How sure the computer must be, in units of its own error, squared. With hundreds of rocks about, it has to be very sure. */
 const SURE = 30
 
-/** Whether a measured speed is more than just measuring error. */
-export function isMoving({ velocity, vv }: Pick<Estimate, 'velocity' | 'vv'>): boolean {
+/** With a position no better known than this, one rock can be taken for the next, which then seems to have moved. */
+const ROUGHLY_KNOWN_M = 300
+
+/** Whether something so far away that its place is only roughly known stands still, going by the pitch of its echo. */
+const isFarAndStill = ({ pp }: Pick<Estimate, 'pp'>, echo: { speedAway: number }): boolean =>
+  Math.abs(echo.speedAway) < HARDLY_MOVING_MPS && trace(pp) > ROUGHLY_KNOWN_M ** 2
+
+/**
+ * Whether a measured speed is more than just measuring error. Far away, only the change in pitch of the echo counts: the speed
+ * towards the radar or away from it is always measured exactly.
+ */
+export function isMoving(
+  { velocity, pp, vv }: Pick<Estimate, 'velocity' | 'pp' | 'vv'>,
+  echo: { speedAway: number } | null,
+): boolean {
   if (length(velocity) < HARDLY_MOVING_MPS) return false
+  if (echo && isFarAndStill({ pp }, echo)) return false
   const inverse = invert(vv)
   return inverse !== null && dot(velocity, mulVec(inverse, velocity)) > SURE
 }

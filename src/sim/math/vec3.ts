@@ -10,6 +10,7 @@ export interface Vec3 {
 }
 
 export const vec3 = (x: number, y: number, z: number): Vec3 => ({ x, y, z })
+export const ZERO: Readonly<Vec3> = { x: 0, y: 0, z: 0 }
 
 export const add = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x + b.x, y: a.y + b.y, z: a.z + b.z })
 export const sub = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z })

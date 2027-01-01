@@ -4,9 +4,17 @@ import { cross, dot, normalize, perpendicular, scale, type Vec3 } from './vec3.t
 export type Mat3 = readonly number[]
 
 export const diagonal = (value: number): Mat3 => [value, 0, 0, 0, value, 0, 0, 0, value]
-export const addMat = (a: Mat3, b: Mat3): Mat3 => a.map((value, i) => value + b[i])
+export const addMat = (a: Mat3, b: Mat3): Mat3 => [
+  a[0] + b[0], a[1] + b[1], a[2] + b[2],
+  a[3] + b[3], a[4] + b[4], a[5] + b[5],
+  a[6] + b[6], a[7] + b[7], a[8] + b[8],
+] // prettier-ignore
 export const subMat = (a: Mat3, b: Mat3): Mat3 => a.map((value, i) => value - b[i])
-export const scaleMat = (a: Mat3, s: number): Mat3 => a.map((value) => value * s)
+export const scaleMat = (a: Mat3, s: number): Mat3 => [
+  a[0] * s, a[1] * s, a[2] * s,
+  a[3] * s, a[4] * s, a[5] * s,
+  a[6] * s, a[7] * s, a[8] * s,
+] // prettier-ignore
 export const transpose = (a: Mat3): Mat3 => [a[0], a[3], a[6], a[1], a[4], a[7], a[2], a[5], a[8]]
 /** Takes out the tiny differences between mirrored numbers that rounding leaves behind, before they can build up. */
 export const symmetric = (a: Mat3): Mat3 => scaleMat(addMat(a, transpose(a)), 0.5)
@@ -37,10 +45,10 @@ export function invert(m: Mat3): Mat3 | null {
   const det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
   if (!Number.isFinite(det) || Math.abs(det) < 1e-300) return null
   return [
-    e * i - f * h, c * h - b * i, b * f - c * e,
-    f * g - d * i, a * i - c * g, c * d - a * f,
-    d * h - e * g, b * g - a * h, a * e - b * d,
-  ].map((value) => value / det) // prettier-ignore
+    (e * i - f * h) / det, (c * h - b * i) / det, (b * f - c * e) / det,
+    (f * g - d * i) / det, (a * i - c * g) / det, (c * d - a * f) / det,
+    (d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det,
+  ] // prettier-ignore
 }
 
 /**

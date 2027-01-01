@@ -4,14 +4,16 @@ import type { Rock } from '../../src/sim/belt.ts'
 import { applyCommand } from '../../src/sim/commands.ts'
 import { createPicture } from '../../src/sim/computer/picture.ts'
 import { moveOn, type Motion } from '../../src/sim/math/motion.ts'
+import { getPart } from '../../src/sim/components/parts.ts'
 import { hurt } from '../../src/sim/damage/integrity.ts'
 import { FORWARD, fromAxisAngle, rotate, UP } from '../../src/sim/math/quat.ts'
 import { createRng } from '../../src/sim/math/rng.ts'
 import { add, addScaled, distance, length, scale, vec3 } from '../../src/sim/math/vec3.ts'
 import { type Component, componentsOf, createShip, findComponent, type Ship } from '../../src/sim/ship.ts'
+import { BRAWLER } from '../../src/sim/ships/brawler.ts'
 import { infraredSignature } from '../../src/sim/systems/heat.ts'
 import type { World } from '../../src/sim/world.ts'
-import { aimAt } from '../../src/sim/weapons/ballistics.ts'
+import { aimAt, hitChance } from '../../src/sim/weapons/ballistics.ts'
 import { DT, duel, engage, facingSouth, patchUp, run, trackOf } from './battlefield.ts'
 
 const TICK = DT
@@ -78,8 +80,8 @@ describe('autocannons', () => {
     free(world, me, 'autocannon')
     run(world, 2, () => patchUp(them))
     const before = fired(me, 'autocannon')
-    run(world, 2, () => patchUp(them))
-    // Two guns at 300 rounds a minute.
+    run(world, 6, () => patchUp(them))
+    // Two guns at 100 rounds a minute.
     assert.ok(Math.abs(fired(me, 'autocannon') - before - 20) <= 2, `${fired(me, 'autocannon') - before} fired`)
     free(world, me, 'autocannon', false)
     const total = fired(me, 'autocannon')
@@ -87,10 +89,10 @@ describe('autocannons', () => {
     assert.equal(fired(me, 'autocannon'), total)
   })
 
-  it('hold their fire without a lock, off to the side, too far away, or once the target is dead', () => {
+  it('hold their fire off to the side, too far away, or once the target is dead', () => {
     const firedAt = (rangeM: number, setUp: (world: World, me: Ship, them: Ship) => void) => {
       const { world, me, them } = duel(rangeM)
-      world.ships.push(createShip({ id: 3, team: 1, number: 2, design: 'brawler', position: vec3(0, 0, -45_000) }))
+      world.ships.push(createShip({ id: 3, team: 1, number: 2, design: BRAWLER, position: vec3(0, 0, -45_000) }))
       engage(world, me, them)
       setUp(world, me, them)
       run(world, 3)
@@ -100,11 +102,12 @@ describe('autocannons', () => {
     }
     assert.ok(firedAt(2000, () => {}) > 10, 'until the target is dead')
     const unlock = (world: World, me: Ship) => applyCommand(world, 0, { type: 'lock', shipId: me.id, on: false })
-    assert.equal(firedAt(2000, unlock), 0, 'without a lock')
+    assert.ok(firedAt(2000, unlock) > 10, 'from this near, what the crew sees is enough')
+    assert.equal(firedAt(8000, unlock), 0, 'without a lock from further away')
     const turnAway = (_: World, me: Ship) => (me.nav.targetOrientation = me.orientation = fromAxisAngle(UP, 0.3))
     assert.equal(firedAt(2000, turnAway), 0, 'off to the side')
     assert.equal(
-      firedAt(20_000, () => {}),
+      firedAt(24_000, () => {}),
       0,
       'too far away',
     )
@@ -130,12 +133,12 @@ describe('autocannons', () => {
   })
 
   it('fire shells at 1.5 km/s, which keep the speed of the ship that fired them', () => {
-    const { world, me, them } = duel(2000)
+    const { world, me, them } = duel(6000)
     me.velocity = vec3(100, 0, 0)
     them.velocity = vec3(100, 0, 0)
     engage(world, me, them)
     free(world, me, 'autocannon')
-    run(world, 1)
+    run(world, 3)
     assert.ok(world.gunfire.shells.length > 5)
     for (const { velocity } of world.gunfire.shells) {
       assert.ok(Math.abs(length(vec3(velocity.x - 100, velocity.y, velocity.z)) - 1500) < 5)
@@ -163,7 +166,7 @@ describe('autocannons', () => {
       run(world, 3)
       return fired(me, 'autocannon')
     }
-    assert.ok(firedAfter(() => {}) > 20)
+    assert.ok(firedAfter(() => {}) > 8)
     assert.equal(
       firedAfter((gun) => gun.faults.push('jammed-feed')),
       0,
@@ -174,10 +177,10 @@ describe('autocannons', () => {
     )
   })
 
-  it('are on from the start, so a locked target in front of them is all they need', () => {
+  it('are on from the start, so a target in front of them is all they need', () => {
     const { world, me, them } = duel(2000, { gunsOff: false })
     run(world, 2)
-    assert.equal(fired(me, 'autocannon') + fired(me, 'ciws'), 0, 'nothing is locked yet')
+    assert.equal(fired(me, 'autocannon') + fired(me, 'ciws'), 0, 'there is no target yet')
     engage(world, me, them)
     run(world, 3)
     assert.ok(fired(me, 'autocannon') > 0)
@@ -193,8 +196,8 @@ describe('autocannons', () => {
       run(world, 2)
       return fired(me, weapon)
     }
-    assert.equal(firedAt(14_000, 'autocannon', null), 0, 'by themselves they wait for a fair chance')
-    assert.ok(firedAt(14_000, 'autocannon', 15_000) > 0, 'told to, they fire from further away')
+    assert.equal(firedAt(22_000, 'autocannon', null), 0, 'by themselves they wait for a fair chance')
+    assert.ok(firedAt(22_000, 'autocannon', 25_000) > 0, 'told to, they fire from further away')
     assert.ok(firedAt(3000, 'autocannon', null) > 0)
     assert.equal(firedAt(3000, 'autocannon', 2000), 0, 'or wait until it is near')
     assert.ok(firedAt(1500, 'ciws', null) > 0)
@@ -203,7 +206,7 @@ describe('autocannons', () => {
 
     const { world, me } = duel(3000)
     applyCommand(world, 0, { type: 'fireFrom', shipId: me.id, weapon: 'ciws', rangeM: 1000 })
-    assert.deepEqual(me.fireFromM, { autocannon: null, ciws: 1000 })
+    assert.deepEqual(me.fireFromM, { autocannon: null, ciws: 1000, railgun: null })
   })
 
   it('follow the nose when told to: it turns to the target and they fire, all by themselves', () => {
@@ -213,7 +216,7 @@ describe('autocannons', () => {
     me.nav.targetOrientation = me.orientation
     assert.equal(noseOn(world, me), true)
     run(world, 10)
-    assert.ok(fired(me, 'autocannon') > 20)
+    assert.ok(fired(me, 'autocannon') > 8)
     assert.ok(rotate(me.orientation, FORWARD).z < -0.99)
     noseOn(world, me, false)
     assert.equal(me.weaponsFree.autocannon, true, 'only the switch turns them off')
@@ -249,7 +252,7 @@ describe('the chance to hit', () => {
         count()
       })
       free(world, me, 'autocannon', false)
-      run(world, 8, count)
+      run(world, 12, count)
     }
     return { expected, hits }
   }
@@ -260,6 +263,7 @@ describe('the chance to hit', () => {
       [1500, true],
       [3500, false],
       [3500, true],
+      [15_000, true],
     ] as const) {
       const { expected, hits } = compare(rangeM, sideOn)
       const what = `${hits} hits, ${expected.toFixed(0)} expected at ${rangeM} m ${sideOn ? 'side on' : 'nose on'}`
@@ -267,21 +271,87 @@ describe('the chance to hit', () => {
     }
   })
 
-  it('is about 5% for the autocannons at 10 km, and next to nothing for the CIWS', () => {
-    const [cannon, ciws] = (['autocannon', 'ciws'] as const).map((kind) => {
-      let sum = 0
-      for (let seed = 1; seed <= 3; seed++) {
-        for (const sideOn of [false, true]) {
-          const { world, me, them } = duel(10_000, { seed, sideOn })
-          engage(world, me, them)
-          run(world, 6)
-          sum += guns(me, kind)[0].state.hitChance / 6
-        }
+  /** The average chance to hit a target that drifts and has been locked for a while, from the front and from the side. */
+  const averageChance = (
+    rangeM: number,
+    kind: 'autocannon' | 'ciws',
+    part?: 'turret-40' | 'turret-100' | 'autocannon-100',
+  ) => {
+    let sum = 0
+    for (let seed = 1; seed <= 2; seed++) {
+      for (const sideOn of [false, true]) {
+        const { world, me, them } = duel(rangeM, { seed, sideOn })
+        const [gun] = guns(me, kind)
+        if (part) Object.assign(gun, { spec: getPart(part) })
+        engage(world, me, them)
+        run(world, 12)
+        sum += gun.state.hitChance / 4
       }
-      return sum
+    }
+    return sum
+  }
+
+  it('is about 10% at 20 km for the autocannons that are fixed to the ship', () => {
+    for (const part of [undefined, 'autocannon-100'] as const) {
+      const chance = averageChance(20_000, 'autocannon', part)
+      assert.ok(chance > 0.085 && chance < 0.115, `${part}: ${chance}`)
+    }
+  })
+
+  it('is about 10% at 12 km for turrets', () => {
+    for (const part of ['turret-40', 'turret-100'] as const) {
+      const chance = averageChance(12_000, 'autocannon', part)
+      assert.ok(chance > 0.085 && chance < 0.115, `${part}: ${chance}`)
+    }
+  })
+
+  it('is next to nothing for the CIWS at 10 km', () => {
+    const chance = averageChance(10_000, 'ciws')
+    assert.ok(chance < 0.02, `${chance}`)
+  })
+
+  /** What the gun says ten times a second about a target 12 km away that is locked, and either drifts or burns hard. */
+  const watchChance = (seed: number, burns: boolean) => {
+    const { world, me, them } = duel(12_000, { sideOn: true, seed })
+    engage(world, me, them)
+    run(world, 12)
+    if (burns) applyCommand(world, them.team, { type: 'allThrusters', shipId: them.id, on: true })
+    const [gun] = guns(me, 'autocannon')
+    const from = world.time
+    const said: { second: number; chance: number }[] = []
+    let ticks = 0
+    run(world, 15, () => {
+      if (ticks++ % 2) said.push({ second: world.time - from, chance: gun.state.hitChance })
     })
-    assert.ok(cannon > 0.04 && cannon < 0.065, `${cannon}`)
-    assert.ok(ciws < 0.02, `${ciws}`)
+    assert.equal(length(them.acceleration) > 10, burns)
+    return said
+  }
+
+  it('stays low for as long as the target burns, and does not climb again and again', () => {
+    for (let seed = 1; seed <= 4; seed++) {
+      const said = watchChance(seed, true)
+      const highest = Math.max(...said.filter(({ second }) => second > 3).map(({ chance }) => chance))
+      assert.ok(highest < 0.03, `${(highest * 100).toFixed(1)}% with seed ${seed}`)
+    }
+  })
+
+  it('is steady while the target drifts', () => {
+    for (let seed = 1; seed <= 4; seed++) {
+      const said = watchChance(seed, false).map(({ chance }) => chance)
+      const jumps = said.slice(1).filter((chance, i) => Math.abs(Math.log(chance / said[i])) > Math.log(1.2))
+      assert.ok(jumps.length <= 2, `${jumps.length} jumps with seed ${seed}`)
+    }
+  })
+
+  it('goes by how much of an echo the target gives: a boat is hard to hit, and a station is easy', () => {
+    const still = { x: 0, y: 0, z: 0 }
+    const spread = { pp: 100, pv: 0, pa: 0, vv: 0, va: 0, aa: 0 }
+    const target = { time: 0, position: still, velocity: still, acceleration: still, spread, restlessness: 0.03 }
+    const chances = [0.25, 2.5, 60, 600].map((echoM2) =>
+      hitChance({ seconds: 2 }, { muzzleVelocityMps: 1500, spreadRad: 0.004 }, target, echoM2),
+    )
+    const [boat, headOn, sideOn, station] = chances
+    assert.ok(boat < headOn / 7 && headOn < sideOn && station > sideOn * 2, chances.map((c) => c.toFixed(3)).join(' '))
   })
 
   it('goes down with distance, and is nothing without a lock', () => {
@@ -291,8 +361,34 @@ describe('the chance to hit', () => {
       engage(world, me, them)
       return guns(me, 'autocannon')[0].state.hitChance
     }
-    const [near, middle, far] = [chanceAt(1000), chanceAt(3000), chanceAt(13_000)]
-    assert.ok(near > 0.5 && near > middle && middle > far && far < 0.06, `${near}, ${middle}, ${far}`)
+    const [near, middle, far] = [chanceAt(1000), chanceAt(5000), chanceAt(20_000)]
+    assert.ok(near > 0.5 && near > middle && middle > far && far < 0.12, `${near}, ${middle}, ${far}`)
+  })
+})
+
+describe('an autocannon that is fixed to the ship', () => {
+  it('fires a hundred rounds a minute, as far as 20 km away', () => {
+    const { world, me, them } = duel(20_000, { sideOn: true })
+    them.safe = true
+    engage(world, me, them)
+    noseOn(world, me)
+    run(world, 10)
+    const before = fired(me, 'autocannon')
+    run(world, 30)
+    // There are two of them.
+    const each = (fired(me, 'autocannon') - before) / 2
+    assert.ok(each > 47 && each < 52, `${each}`)
+  })
+
+  it('counts on a target that drifts, but no longer once it burns', () => {
+    const { world, me, them } = duel(12_000, { sideOn: true })
+    engage(world, me, them)
+    run(world, 12)
+    const [gun] = guns(me, 'autocannon')
+    const drifting = gun.state.hitChance
+    applyCommand(world, them.team, { type: 'allThrusters', shipId: them.id, on: true })
+    run(world, 2)
+    assert.ok(gun.state.hitChance < drifting / 3, `${drifting}, and then ${gun.state.hitChance}`)
   })
 })
 
@@ -336,7 +432,7 @@ describe('the CIWS', () => {
   it('stops shooting once the target is seen to be dead', () => {
     const { world, me, them } = duel(1200)
     // So that the match goes on without its first ship.
-    world.ships.push(createShip({ id: 3, team: 1, number: 2, design: 'brawler', position: vec3(0, 0, -40_000) }))
+    world.ships.push(createShip({ id: 3, team: 1, number: 2, design: BRAWLER, position: vec3(0, 0, -40_000) }))
     engage(world, me, them)
     free(world, me, 'ciws')
     run(world, 1)
@@ -354,11 +450,8 @@ describe('the CIWS', () => {
       engage(world, me, them)
       free(world, me, 'ciws')
       run(world, 8)
-      const outside = ['hull', 'autocannon', 'ciws', 'radiator', 'lockRadar']
-      for (const component of them.components) {
-        if (outside.includes(component.kind)) continue
-        assert.equal(component.integrity, 1, `${component.slot} is inside the armour`)
-      }
+      for (const component of them.components)
+        if (component.inside) assert.equal(component.integrity, 1, `${component.slot} is inside the armour`)
       assert.ok(
         them.components.some((component) => component.kind !== 'hull' && component.integrity < 0.9),
         'but it does strip what sticks out',
@@ -376,7 +469,7 @@ describe('shells', () => {
     engage(world, me, them)
     free(world, me, 'autocannon')
     run(world, 0.5)
-    const inTheWay: Rock = { id: 1, position: vec3(0, 0, -2500), radiusM: 800, seed: 5 }
+    const inTheWay: Rock = { id: '1', position: vec3(0, 0, -2500), radiusM: 800, seed: 5 }
     world.rocks = [inTheWay]
     world.gunfire.shells = []
     const before = them.components.map((component) => component.integrity)
@@ -456,7 +549,7 @@ describe('gunfire', () => {
     const heat = (rocks: Rock[]) => {
       const { world, me, them } = duel(2000)
       engage(world, me, them)
-      const far = createShip({ id: 3, team: 1, number: 2, design: 'brawler', position: vec3(45_000, 0, 0) })
+      const far = createShip({ id: 3, team: 1, number: 2, design: BRAWLER, position: vec3(32_000, 0, 0) })
       findComponent(them, 'infrared')!.enabled = false
       findComponent(them, 'computer')!.enabled = false
       world.pictures[1] = createPicture(1)
@@ -467,20 +560,22 @@ describe('gunfire', () => {
       return [...world.pictures[1].tracks.values()].some((track) => track.infrared)
     }
     assert.equal(heat([]), true)
-    assert.equal(heat([{ id: 1, position: vec3(20_000, 0, 0), radiusM: 1000, seed: 5 }]), false)
+    assert.equal(heat([{ id: '1', position: vec3(16_000, 0, 0), radiusM: 1000, seed: 5 }]), false)
   })
 
   it('heats the guns, which cannot keep firing for long without coolant', () => {
-    const hottest = (cooled: boolean) => {
+    const afterFiring = (cooled: boolean) => {
       const { world, me, them } = duel(4500)
+      them.safe = true
       engage(world, me, them)
       if (!cooled) (findComponent(me, 'coolant-1') as Component<'coolant'>).state.waterKg = 0
       free(world, me, 'autocannon')
-      run(world, 60, () => patchUp(them))
+      run(world, 150)
       return guns(me, 'autocannon')[0]
     }
-    assert.equal(hottest(true).tripped, false)
-    assert.equal(hottest(false).tripped, true)
+    const [cooled, dry] = [afterFiring(true), afterFiring(false)]
+    assert.ok(dry.temperatureK > cooled.temperatureK + 300, `${dry.temperatureK} K`)
+    assert.ok(dry.state.fired < 0.9 * cooled.state.fired, `${dry.state.fired} and ${cooled.state.fired}`)
   })
 })
 

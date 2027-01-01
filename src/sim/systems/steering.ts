@@ -1,4 +1,4 @@
-import type { Rock } from '../belt.ts'
+import { LARGEST_SURFACE, reachTowards, type Obstacle, surfaceRadius } from '../belt.ts'
 import { stuckThrottle } from '../components/condition.ts'
 import type { Motion } from '../math/motion.ts'
 import { between, FORWARD, multiply, normalizeQuat, rotate } from '../math/quat.ts'
@@ -17,6 +17,7 @@ import {
 } from '../math/vec3.ts'
 import { canThrust, componentsOf, type Ship } from '../ship.ts'
 import { secondsToTurn } from './gyros.ts'
+import { deltaVLeft } from './thrusters.ts'
 
 /** The movements that every way of flying by itself is made of. */
 
@@ -29,15 +30,23 @@ export const ARRIVED_M = 100
  * and circle the goal.
  */
 const STRAIGHTENS = 3
+/**
+ * Braking goes on until less than this share of it would do, which is when there turns out to be much more room than before. Below
+ * 1, because a ship that let go as soon as it could would start and stop all the time.
+ */
+const EASES_OFF_AT = 0.5
 /** The nose must be within this angle of the right direction before the thrusters fire. */
 const AIMED_COS = Math.cos((3 * Math.PI) / 180)
 /** While braking the right direction keeps changing. Waiting for the nose to catch up with it would take longer than there is. */
-const ROUGHLY_AIMED_COS = Math.cos((30 * Math.PI) / 180)
+export const ROUGHLY_AIMED_RAD = (30 * Math.PI) / 180
+const ROUGHLY_AIMED_COS = Math.cos(ROUGHLY_AIMED_RAD)
 
 export const nose = (ship: Ship): Vec3 => rotate(ship.orientation, FORWARD)
 
-export function pointAlong(ship: Ship, direction: Vec3): void {
-  ship.nav.targetOrientation = normalizeQuat(multiply(between(nose(ship), normalize(direction)), ship.orientation))
+/** Turns the nose of a ship somewhere, or some other side of it. */
+export function pointAlong(ship: Ship, direction: Vec3, side: Vec3 = FORWARD): void {
+  const now = rotate(ship.orientation, side)
+  ship.nav.targetOrientation = normalizeQuat(multiply(between(now, normalize(direction)), ship.orientation))
 }
 
 export const secondsToFace = (ship: Ship, direction: Vec3): number =>
@@ -79,6 +88,18 @@ export function fastestOver(ship: Ship, full: number, distanceM: number, arriveM
   return Math.max(arriveMps, Math.sqrt(turning ** 2 + arriveMps ** 2 + 2 * braking * Math.max(0, distanceM)) - turning)
 }
 
+/**
+ * How much of the speed that its fuel is good for the autopilot takes on: a third on a trip, so that half of the fuel is left once
+ * the ship has stopped again, half for an attack, and hardly more than can be lost again if the player insists.
+ */
+export const SPENDS = { trip: 1 / 3, attack: 1 / 2, most: 0.9 }
+
+/** The fastest a ship should go for the fuel it has. `velocity` is its speed by now, which it need not lose if it can still stop. */
+export function affordableMps(ship: Ship, share: number, velocity = ship.velocity): number {
+  const left = deltaVLeft(ship)
+  return Math.max(share * left, Math.min(length(velocity), SPENDS.most * left))
+}
+
 export interface Trip {
   /** Where to go. The place may itself be moving, and then every speed is as seen by someone moving along with it. */
   goal: Pick<Motion, 'position' | 'velocity'>
@@ -107,7 +128,7 @@ function leanAside(wanted: Vec3, dodge: Vec3 | null, full: number): Vec3 {
 export function flyTowards(
   ship: Ship,
   { goal, topSpeedMps, arriveMps, shortByM = 0, dodge = null }: Trip,
-  rocks: readonly Rock[],
+  rocks: readonly Obstacle[],
   full: number,
 ): void {
   const { nav } = ship
@@ -132,13 +153,13 @@ export function flyTowards(
     )
   const straighteningAfter = (spentM: number) => (STRAIGHTENS * closing * drift) / Math.max(1, toGo - spentM)
 
-  // Once the ship must slow down in time, keep at it until it nearly has, or has become much slower than it needs to be.
+  // Once the ship must slow down in time, keep at it until it nearly has, or has all the room it needs after a change of plan.
   const tooFast = closing > Math.max(arriveMps + 1, topSpeed / 2)
   const aimsOverM = closing * (secondsToFace(ship, scale(direction, -1)) + 1)
   // A big drift is better lost by burning sideways than by braking early.
   const straightening = drift < 0.25 * closing ? straighteningAfter(aimsOverM) : 0
-  const mustBrake = tooFast && Math.hypot(slowingAfter(aimsOverM), straightening) >= braking
-  if (mustBrake || (nav.phase === 'braking' && tooFast)) {
+  const needed = Math.hypot(slowingAfter(aimsOverM), straightening)
+  if (tooFast && needed >= braking * (nav.phase === 'braking' ? EASES_OFF_AT : 1)) {
     const slowing = slowingAfter(ARRIVED_M / 2)
     // Slowing down comes first.
     const spare = Math.sqrt(Math.max(0, full ** 2 - slowing ** 2))
@@ -148,10 +169,13 @@ export function flyTowards(
     return
   }
 
-  const spare = Math.max(2, topSpeed * 0.02)
-  const rightSpeed = closing > topSpeed - spare && closing < topSpeedMps + 2 * spare
+  // Once it puts its course right it does so properly, or it would soon have to do it again.
+  const isSettled = nav.phase === 'coasting'
+  const spareOf = (speed: number) => Math.max(2, speed * 0.02)
+  const fastest = topSpeedMps + spareOf(topSpeedMps) * (isSettled ? 2 : 1)
+  const rightSpeed = closing > topSpeed - spareOf(topSpeed) && closing < fastest
   // Braking straightens out what is left. Turning round for it on the way would take longer.
-  const mayDrift = arriveMps > 0 ? 0.02 : nav.phase === 'coasting' ? 0.15 : 0.07
+  const mayDrift = arriveMps > 0 ? 0.02 : isSettled ? 0.15 : 0.03
   if (rightSpeed && drift < Math.max(2, closing * mayDrift)) {
     if (dodge) {
       // It is about to slow down anyway, or has speed to spare, so there is no need to turn away.
@@ -191,7 +215,7 @@ function fastestRound({ leftM, angle }: Bend, braking: number): number {
 function wayTo(
   ship: Ship,
   goal: Trip['goal'],
-  rocks: readonly Rock[],
+  rocks: readonly Obstacle[],
   speedMps: number,
 ): { direction: Vec3; bend: Bend | null } {
   const straight = sub(goal.position, ship.position)
@@ -226,7 +250,7 @@ export function stopsWithin(ship: Ship, full: number): number {
  */
 export function wayToDodge(
   ship: Ship,
-  rocks: readonly Rock[],
+  rocks: readonly Obstacle[],
   full: number,
   untilM = Infinity,
   earlyS = 0,
@@ -240,8 +264,8 @@ export function wayToDodge(
     const seconds = dot(sub(rock.position, ship.position), ship.velocity) / speedSquared
     if (seconds <= 0 || seconds >= soonest) continue
     const miss = sub(addScaled(ship.position, ship.velocity, seconds), rock.position)
-    const shortByM = Math.max(0, seconds * speed - untilM)
-    const tooCloseBy = closestTo(rock) - 20 - Math.hypot(length(miss), shortByM)
+    const nearest = sub(addScaled(ship.position, ship.velocity, Math.min(seconds, untilM / speed)), rock.position)
+    const tooCloseBy = lacks(rock, nearest, CLEAR_M - 20)
     if (tooCloseBy <= 0) continue
     const sideways = normalize(miss, perpendicular(normalize(ship.velocity)))
     if (seconds > secondsToFace(ship, sideways) + Math.sqrt((2 * tooCloseBy) / full) * 1.4 + 3 + earlyS) continue
@@ -252,20 +276,56 @@ export function wayToDodge(
   return dodge
 }
 
-/** The nearest a ship may get to a rock's centre by itself. No rock's surface reaches further than 1.4 times its size. */
-export const closestTo = (rock: Rock): number => rock.radiusM * 1.4 + 120
+/** The nearest that a ship gets to a rock by itself. Mining lasers are best from close by. */
+const CLEAR_M = 120
+
+/**
+ * The nearest a ship may get to the middle of a rock by itself: a bit further than its highest lump on the side that `towards`
+ * points to, or than any that a rock can have, if no side is given.
+ */
+export const closestTo = (rock: Obstacle, towards?: Vec3): number =>
+  (towards ? reachTowards(rock, normalize(towards)) : rock.radiusM * LARGEST_SURFACE) + CLEAR_M
+
+/** How much further from the middle of a rock a place would have to be, to be clear of it by `clearM`. None if it already is. */
+function lacks(rock: Obstacle, fromMiddle: Vec3, clearM = CLEAR_M): number {
+  const away = length(fromMiddle)
+  if (away >= closestTo(rock) - CLEAR_M + clearM) return 0
+  return Math.max(0, closestTo(rock, fromMiddle) - CLEAR_M + clearM - away)
+}
+
 /** The nearest place to `position` that is clear of rocks, on the side of whoever comes `from` somewhere. */
-export function clearOfRocks(rocks: readonly Rock[], from: Vec3, position: Vec3): Vec3 {
+export function clearOfRocks(rocks: Iterable<Obstacle>, from: Vec3, position: Vec3): Vec3 {
   for (const rock of rocks) {
-    if (distance(rock.position, position) >= closestTo(rock)) continue
     const outwards = normalize(sub(position, rock.position), normalize(sub(from, rock.position)))
-    return addScaled(rock.position, outwards, closestTo(rock) + 5)
+    const away = distance(rock.position, position)
+    if (lacks(rock, scale(outwards, Math.max(1e-6, away))) > 0)
+      return addScaled(rock.position, outwards, closestTo(rock, outwards) + 5)
   }
   return position
 }
 
+/** How far to either side of the shortest way to look for a good place beside a rock. */
+const LOOKS_ROUND_RAD = Math.PI / 3
+const LOOKS = 12
+
+/**
+ * A place next to a rock and level with it, on the side of a ship. It is above a lump rather than in a hollow, because that is
+ * where the ship gets closest to the rock.
+ */
+export function besideRock(rock: Obstacle, from: Vec3): Vec3 {
+  const shortest = Math.atan2(from.z - rock.position.z, from.x - rock.position.x)
+  let best = { towards: { x: 1, y: 0, z: 0 }, deep: Infinity }
+  for (let i = -LOOKS; i <= LOOKS; i++) {
+    const angle = shortest + (LOOKS_ROUND_RAD * i) / LOOKS
+    const towards = { x: Math.cos(angle), y: 0, z: Math.sin(angle) }
+    const deep = reachTowards(rock, towards) - surfaceRadius(rock, towards)
+    if (deep < best.deep) best = { towards, deep }
+  }
+  return addScaled(rock.position, best.towards, closestTo(rock, best.towards) + 5)
+}
+
 /** How far from a rock's centre to fly past it, given the room. */
-const safeDistance = (rock: Rock): number => rock.radiusM * 1.5 + Math.min(500, 150 + rock.radiusM)
+const safeDistance = (rock: Obstacle): number => rock.radiusM * 1.5 + Math.min(500, 150 + rock.radiusM)
 
 /**
  * The way that just touches a ball round a rock, on the side that `miss` points to. From inside the ball it leads along the
@@ -280,7 +340,7 @@ function wayPast(from: Vec3, centre: Vec3, radiusM: number, miss: Vec3): Vec3 {
 }
 
 /** Where to aim so that the way to a place stays clear of rocks: the place itself, or a point beside the nearest rock. */
-function steerAround(from: Vec3, goal: Vec3, rocks: readonly Rock[]): Vec3 {
+function steerAround(from: Vec3, goal: Vec3, rocks: readonly Obstacle[]): Vec3 {
   const path = sub(goal, from)
   const total = length(path)
   const direction = normalize(path)
@@ -293,7 +353,7 @@ function steerAround(from: Vec3, goal: Vec3, rocks: readonly Rock[]): Vec3 {
     // Something hiding close to a rock can only be reached by flying close to that rock.
     const ends = Math.min(distance(from, rock.position), distance(goal, rock.position))
     const clear = Math.max(closestTo(rock), Math.min(safeDistance(rock), ends * 0.95))
-    if (length(miss) >= clear) continue
+    if (length(miss) >= clear || (ends < clear && lacks(rock, miss, CLEAR_M / 2) === 0)) continue
     nearest = along
     aim = addScaled(from, wayPast(from, rock.position, clear * 1.1, miss), Math.max(along, clear))
   }

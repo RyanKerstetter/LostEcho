@@ -5,8 +5,11 @@ import { FORWARD, rotate } from '../../src/sim/math/quat.ts'
 import { distance, length, vec3 } from '../../src/sim/math/vec3.ts'
 import { SETTINGS } from '../../src/sim/settings.ts'
 import { componentsOf, findComponent, type Ship } from '../../src/sim/ship.ts'
+import { BRAWLER_PLANS } from '../../src/sim/ships/brawler.ts'
+import { metresToRock } from '../../src/sim/systems/mining.ts'
 import { createWorld, stepWorld, type World } from '../../src/sim/world.ts'
 import { trackOf } from './battlefield.ts'
+import { PROSPECTOR } from './miner.ts'
 
 const run = (world: World, seconds: number) => {
   for (let i = 0; i < seconds * 20; i++) stepWorld(world)
@@ -17,28 +20,92 @@ const shipOf = (world: World, team: number, number = 1): Ship =>
 describe('a new match', () => {
   const world = createWorld(1)
 
-  it('gives each team two brawlers in a 75 degree wedge, 25 degrees or more apart, all as far out and facing the middle', () => {
+  const START_M = 20_000
+  /** Where the ships of a team are, in degrees from the middle of its wedge, by the number of the ship. */
+  const anglesOf = (ships: readonly Ship[], team: 0 | 1) => {
+    const side = team === 0 ? 1 : -1
+    return ships
+      .filter((ship) => ship.team === team)
+      .map(({ position: { x, z } }) => (Math.atan2(side * x, side * z) * 180) / Math.PI)
+  }
+  const gapsOf = (angles: readonly number[]) =>
+    [...angles]
+      .sort((a, b) => a - b)
+      .slice(1)
+      .map((angle, i, rest) => angle - (i === 0 ? Math.min(...angles) : rest[i - 1]))
+
+  it('gives each team two brawlers in a 75 degree wedge, 25 degrees or more apart, facing the middle', () => {
     const angles: number[] = []
     for (let seed = 1; seed <= 200; seed++) {
-      const { ships } = createWorld(seed)
+      const { ships, shipsPerTeam } = createWorld(seed)
+      assert.equal(shipsPerTeam, 2)
       for (const team of [0, 1] as const) {
-        const own = ships.filter((ship) => ship.team === team)
-        assert.equal(own.length, 2)
-        const side = team === 0 ? 1 : -1
-        const from = own.map(({ position: { x, z } }) => (Math.atan2(side * x, side * z) * 180) / Math.PI)
-        assert.ok(from[1] - from[0] >= 25 - 1e-6, `${from}`)
+        const from = anglesOf(ships, team)
+        assert.equal(from.length, 2)
+        assert.ok(gapsOf(from)[0] >= 25 - 1e-6, `${from}`)
         angles.push(...from)
-        for (const { position, orientation } of own) {
-          const out = Math.hypot(position.x, position.z)
-          assert.ok(Math.abs(out - 20_000) < 1)
-          const nose = rotate(orientation, FORWARD)
-          assert.ok(-(nose.x * position.x + nose.z * position.z) / out > 0.9999, 'it faces the middle')
-        }
+      }
+      for (const { position, orientation, design } of ships) {
+        assert.equal(design.label, 'BRAWLER')
+        const nose = rotate(orientation, FORWARD)
+        const flat = Math.hypot(position.x, position.z)
+        assert.ok(-(nose.x * position.x + nose.z * position.z) / flat > 0.9999, 'it faces the middle')
       }
     }
     const [least, most] = [Math.min(...angles), Math.max(...angles)]
     assert.ok(least >= -37.5 - 1e-6 && least < -36, `${least}`)
     assert.ok(most <= 37.5 + 1e-6 && most > 36, `${most}`)
+  })
+
+  it('gives each team its own ships when they are different', () => {
+    const { ships } = createWorld(3, [PROSPECTOR], [BRAWLER_PLANS, PROSPECTOR, BRAWLER_PLANS])
+    const labels = (team: number) => ships.filter((ship) => ship.team === team).map(({ design }) => design.label)
+    assert.deepEqual(labels(0), ['PROSPECTOR'])
+    assert.deepEqual(labels(1), ['BRAWLER', 'PROSPECTOR', 'BRAWLER'])
+    assert.equal(new Set(ships.map(({ id }) => id)).size, 4)
+  })
+
+  it('gives both teams the ships that were picked, with the same numbers', () => {
+    const { ships, shipsPerTeam } = createWorld(3, [PROSPECTOR, BRAWLER_PLANS, PROSPECTOR])
+    assert.equal(shipsPerTeam, 3)
+    for (const team of [0, 1])
+      assert.deepEqual(
+        ships.filter((ship) => ship.team === team).map(({ number, design }) => [number, design.label]),
+        [
+          [1, 'PROSPECTOR'],
+          [2, 'BRAWLER'],
+          [3, 'PROSPECTOR'],
+        ],
+      )
+    assert.equal(new Set(ships.map(({ id }) => id)).size, 6)
+    assert.equal(new Set(ships.map(({ design }) => design)).size, 2, 'the same plans make the same design')
+  })
+
+  it('puts them at random in the wedge, all as far out, and none on top of each other', () => {
+    const most = SETTINGS.mostShipsPerTeam
+    for (const count of [1, 2, 3, 5, most]) {
+      const picked = Array.from({ length: count }, () => BRAWLER_PLANS)
+      let [firstIsLeft, alike] = [0, 0]
+      const heights: number[] = []
+      for (let seed = 1; seed <= 60; seed++) {
+        const { ships } = createWorld(seed, picked)
+        assert.equal(ships.length, 2 * count)
+        for (const { position } of ships) {
+          assert.ok(Math.abs(length(position) - START_M) < 1, `${length(position)} m out`)
+          heights.push(position.y)
+        }
+        const [mine, theirs] = [anglesOf(ships, 0), anglesOf(ships, 1)]
+        for (const from of [mine, theirs]) {
+          assert.ok(from.every((angle) => Math.abs(angle) <= 37.5 + 1e-6))
+          for (const gap of gapsOf(from)) assert.ok((gap * Math.PI * START_M) / 180 > 1500, `${count}: ${gap} degrees`)
+          if (from[0] === Math.min(...from)) firstIsLeft++
+        }
+        if (Math.abs(mine[0] - theirs[0]) < 1) alike++
+      }
+      assert.ok(firstIsLeft / 120 < 1 / count + 0.15, `${count}: the first was on the left ${firstIsLeft} times of 120`)
+      assert.ok(alike < 20, 'each side has places of its own')
+      assert.ok(Math.max(...heights) > 1000 && Math.min(...heights) < -1000 && Math.max(...heights) < 1800)
+    }
   })
 
   it('fits inside a circle 50 km across, with everyone inside it', () => {
@@ -132,13 +199,11 @@ describe('commands', () => {
     const world = createWorld(1)
     run(world, 2)
     const ship = shipOf(world, 0)
-    const rock = world.rocks.find((candidate) => world.pictures[0].chartedRocks.has(candidate.id))!
+    const [rock] = world.pictures[0].chart
     applyCommand(world, 0, { type: 'waypoint', shipId: ship.id, position: { ...rock.position } })
     const { waypoint } = ship.nav
-    const gap = length(
-      vec3(waypoint!.x - rock.position.x, waypoint!.y - rock.position.y, waypoint!.z - rock.position.z),
-    )
-    assert.ok(gap > rock.radiusM * 1.4 && gap < rock.radiusM * 1.4 + 300, 'near enough to hide behind it')
+    const metres = metresToRock(rock, waypoint!)
+    assert.ok(metres > 100 && metres < 130 + 0.4 * rock.radiusM, `${metres} m is near enough to hide behind it`)
   })
 
   it('can switch a component off', () => {
@@ -154,7 +219,7 @@ describe('rocks', () => {
   it('stop and damage a ship that flies into one', () => {
     const world = createWorld(1)
     const ship = shipOf(world, 0)
-    const rock = world.rocks[0]
+    const [rock] = world.rocks
     ship.position = vec3(rock.position.x, rock.position.y, rock.position.z + rock.radiusM * 1.4 + 200)
     ship.velocity = vec3(0, 0, -30)
     run(world, 60)

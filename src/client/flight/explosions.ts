@@ -1,10 +1,11 @@
 import * as THREE from 'three'
+import type { HitView } from '../../net/snapshot.ts'
 import { createRng } from '../../sim/math/rng.ts'
 import type { Vec3 } from '../../sim/math/vec3.ts'
 import type { Game } from '../game.ts'
 import type { Pose } from '../motion.ts'
 import { pixelAngle } from './gunfire.ts'
-import { softTexture } from './shipModel.ts'
+import { softTexture } from './shapes.ts'
 
 /** What one kind of explosion looks like. Sizes are in metres. */
 interface Kind {
@@ -24,6 +25,7 @@ const KINDS = {
   ciws: { lastsS: 0.35, flashM: 1.6, flashPx: 6, puffs: 0, puffM: 0, spreadMps: 0, sparks: 4, sparkMps: 40 },
   bounced: { lastsS: 0.6, flashM: 5, flashPx: 14, puffs: 1, puffM: 3, spreadMps: 3, sparks: 14, sparkMps: 70 },
   penetrated: { lastsS: 1.1, flashM: 11, flashPx: 26, puffs: 5, puffM: 5.5, spreadMps: 6, sparks: 26, sparkMps: 60 },
+  slug: { lastsS: 1.8, flashM: 24, flashPx: 44, puffs: 8, puffM: 8, spreadMps: 14, sparks: 70, sparkMps: 220 },
   ship: { lastsS: 5, flashM: 90, flashPx: 70, puffs: 16, puffM: 34, spreadMps: 17, sparks: 160, sparkMps: 90 },
 } satisfies Record<string, Kind>
 
@@ -40,11 +42,17 @@ interface Explosion {
 const MOST_SPRITES = 260
 const MOST_SPARKS = 2600
 
+function kindOf({ weapon, outcome }: Pick<HitView, 'weapon' | 'outcome'>): keyof typeof KINDS {
+  if (weapon === 'ciws') return 'ciws'
+  if (weapon === 'railgun') return 'slug'
+  return outcome === 'penetrated' ? 'penetrated' : 'bounced'
+}
+
 /** Everything that is blowing up right now. */
 function explosionsOf(game: Game): Explosion[] {
   const now = game.time
   const hits = game.hits.map(({ hit, seenAt, velocity }) => ({
-    kind: KINDS[hit.weapon === 'ciws' ? 'ciws' : hit.outcome === 'penetrated' ? 'penetrated' : 'bounced'],
+    kind: KINDS[kindOf(hit)],
     position: hit.position,
     velocity,
     time: hit.time,

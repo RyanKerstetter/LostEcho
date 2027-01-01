@@ -6,7 +6,7 @@ import { getPartOfKind } from '../../src/sim/components/parts.ts'
 import { fromAxisAngle, UP } from '../../src/sim/math/quat.ts'
 import { createRng } from '../../src/sim/math/rng.ts'
 import { distance, length, vec3 } from '../../src/sim/math/vec3.ts'
-import { edgesWithinM } from '../../src/sim/sensors/radar.ts'
+import { edgesWithinM, rockCrossSection } from '../../src/sim/sensors/radar.ts'
 import { SETTINGS } from '../../src/sim/settings.ts'
 import { componentsOf, type Ship } from '../../src/sim/ship.ts'
 import {
@@ -72,6 +72,56 @@ describe('active radar', () => {
     assert.equal(found.length, 1)
     assert.ok((found[0].echo?.crossSectionM2 ?? 0) > 100_000)
     assert.ok(length(found[0].fix?.velocity ?? vec3(99, 0, 0)) < 5)
+  })
+})
+
+describe('rocks on radar', () => {
+  it('stay on the map while another one is in the way, because they never move', () => {
+    const me = ship(0, 0, 0, 0)
+    transmit(me)
+    const rocks = [rock(1, vec3(0, 0, -30 * KM), 300), rock(2, vec3(3 * KM, 0, -60 * KM), 300)]
+    const battlefield = field([me], rocks)
+    watch(battlefield, 12)
+    assert.equal(tracks(battlefield.pictures[0]).length, 2)
+    me.position = vec3(-3 * KM, 0, 0)
+    watch(battlefield, 30)
+    assert.equal(tracks(battlefield.pictures[0]).length, 2)
+  })
+
+  it('are taken off the map once the radar has a clear view and finds nothing there', () => {
+    const me = ship(0, 0, 0, 0)
+    transmit(me)
+    const battlefield = field([me], [rock(1, vec3(0, 0, -30 * KM), 300)])
+    watch(battlefield, 12)
+    battlefield.rocks = []
+    watch(battlefield, 12)
+    assert.equal(tracks(battlefield.pictures[0]).length, 0)
+  })
+})
+
+describe('the size of an echo', () => {
+  const look = (seconds: number, target: Ship | null, rocks = [rock(1, vec3(0, 0, -50 * KM), 100)]) => {
+    const me = ship(0, 0, 0, 0)
+    transmit(me)
+    const battlefield = field(target ? [me, target] : [me], target ? [] : rocks)
+    watch(battlefield, seconds)
+    return tracks(battlefield.pictures[0])[0].echo!
+  }
+
+  it('is known better the longer the radar looks, and is about right', () => {
+    const trueM2 = rockCrossSection(rock(1, vec3(0, 0, 0), 100))
+    const [early, late] = [look(2.5, null), look(120, null)]
+    assert.ok(late.errorM2 < 0.4 * early.errorM2, `${early.errorM2} and then ${late.errorM2} m2`)
+    assert.ok(Math.abs(late.crossSectionM2 - trueM2) < 3 * late.errorM2)
+    assert.ok(late.errorM2 < 0.25 * trueM2)
+  })
+
+  it('is no better known for a rock than for a ship that lies still, so that it gives nothing away', () => {
+    const [hiding, stone] = [look(60, ship(1, 0, 0, -50 * KM, facingSouth)), look(60, null)]
+    const share = ({ errorM2, crossSectionM2 }: typeof stone) => errorM2 / crossSectionM2
+    assert.ok(Math.abs(share(hiding) / share(stone) - 1) < 0.01)
+    const sizes = new Set([4, 8, 12, 16].map((seconds) => look(seconds, null).crossSectionM2))
+    assert.equal(sizes.size, 4, 'the echo of a rock wavers as well')
   })
 })
 
@@ -310,7 +360,11 @@ describe('the team picture', () => {
     ]
     const battlefield = field([ship(0, 0, 0, 0)], rocks)
     watch(battlefield, 3)
-    assert.deepEqual([...battlefield.pictures[0].chartedRocks], [1, 3], 'small ones have to be near')
+    assert.deepEqual(
+      [...battlefield.pictures[0].chart].map(({ id }) => id),
+      ['1', '3'],
+      'small ones have to be near',
+    )
   })
 
   it('does not report a charted rock as a radar signal', () => {

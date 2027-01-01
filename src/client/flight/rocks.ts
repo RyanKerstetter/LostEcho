@@ -15,29 +15,34 @@ const DETAIL = [
 /** The rocks near enough to make out. Only their sunlit side shows, and they fade with distance. */
 export function createRocks(sun: THREE.Vector3) {
   const group = new THREE.Group()
-  const shown = new Map<number, { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; detail: number }>()
+  const shown = new Map<string, { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; detail: number }>()
+
+  const remove = (id: string) => {
+    const mesh = shown.get(id)?.mesh
+    if (!mesh) return
+    group.remove(mesh)
+    mesh.geometry.dispose()
+    mesh.material.dispose()
+    shown.delete(id)
+  }
 
   return {
     group,
     /** Places every visible rock relative to the ship. Doing the subtraction here, in 64-bit numbers, is what stops jitter. */
     update(rocks: Iterable<Rock>, ship: Vec3): void {
+      const known = new Set<string>()
       for (const rock of rocks) {
+        known.add(rock.id)
         const range = distance(rock.position, ship)
         const limit = rockVisibleWithin(rock) * 1.25
         let entry = shown.get(rock.id)
         if (range > limit) {
-          if (entry) {
-            group.remove(entry.mesh)
-            entry.mesh.geometry.dispose()
-            entry.mesh.material.dispose()
-            shown.delete(rock.id)
-          }
+          remove(rock.id)
           continue
         }
         const { detail } = DETAIL.find(({ within }) => range / rock.radiusM < within)!
         if (!entry) {
           entry = { mesh: new THREE.Mesh(rockGeometry(rock.seed, detail), rockMaterial(sun, rock.seed)), detail }
-          entry.mesh.scale.setScalar(rock.radiusM)
           group.add(entry.mesh)
           shown.set(rock.id, entry)
         } else if (entry.detail !== detail) {
@@ -45,10 +50,12 @@ export function createRocks(sun: THREE.Vector3) {
           entry.mesh.geometry = rockGeometry(rock.seed, detail)
           entry.detail = detail
         }
+        entry.mesh.scale.setScalar(rock.radiusM)
         entry.mesh.position.set(rock.position.x - ship.x, rock.position.y - ship.y, rock.position.z - ship.z)
         const fade = 1 - THREE.MathUtils.smoothstep(range, limit * 0.15, limit)
         entry.mesh.material.uniforms.brightness.value = 0.03 + 0.97 * fade ** 1.5
       }
+      for (const id of shown.keys()) if (!known.has(id)) remove(id)
     },
   }
 }

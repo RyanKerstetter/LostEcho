@@ -1,0 +1,444 @@
+{
+  "version": 2,
+  "ships": [
+    {
+      "id": "prospector",
+      "name": "PROSPECTOR",
+      "hull": {
+        "wallMm": 8,
+        "tiles": [
+          [-3, -2, 0, 9],
+          [-3, -1, 0, 9],
+          [-3, 0, 0, 9],
+          [-3, 1, 0, 9],
+          [-2, -2, -3, 12],
+          [-2, -1, -5, 14],
+          [-2, 0, -5, 14],
+          [-2, 1, -3, 12],
+          [-1, -2, -5, 14],
+          [-1, -1, -7, 16],
+          [-1, 0, -7, 16],
+          [-1, 1, -5, 14],
+          [0, -2, -5, 14],
+          [0, -1, -7, 16],
+          [0, 0, -7, 16],
+          [0, 1, -5, 14],
+          [1, -2, -5, 14],
+          [1, -1, -7, 16],
+          [1, 0, -7, 16],
+          [1, 1, -5, 14],
+          [2, -2, -3, 12],
+          [2, -1, -5, 14],
+          [2, 0, -5, 14],
+          [2, 1, -3, 12],
+          [3, -2, 0, 9],
+          [3, -1, 0, 9],
+          [3, 0, 0, 9],
+          [3, 1, 0, 9]
+        ],
+        "hardpoints": [
+          {
+            "id": "hardpoint-1",
+            "size": "small",
+            "at": [-2, -1, -2],
+            "side": "left"
+          },
+          {
+            "id": "hardpoint-2",
+            "size": "small",
+            "at": [2, -1, -2],
+            "side": "right"
+          },
+          {
+            "id": "hardpoint-3",
+            "size": "small",
+            "at": [0, 1, 2],
+            "side": "top"
+          },
+          {
+            "id": "hardpoint-4",
+            "size": "small",
+            "at": [0, 1, -4],
+            "side": "top"
+          },
+          {
+            "id": "hardpoint-5",
+            "size": "small",
+            "at": [-3, 0, 4],
+            "side": "left"
+          },
+          {
+            "id": "hardpoint-6",
+            "size": "small",
+            "at": [3, 0, 4],
+            "side": "right"
+          },
+          {
+            "id": "hardpoint-7",
+            "size": "small",
+            "at": [-3, 0, 8],
+            "side": "left"
+          },
+          {
+            "id": "hardpoint-8",
+            "size": "small",
+            "at": [3, 0, 8],
+            "side": "right"
+          }
+        ],
+        "thrusters": [
+          {
+            "id": "thruster-1",
+            "part": "thruster-600",
+            "at": [-3, 0, 9]
+          },
+          {
+            "id": "thruster-2",
+            "part": "thruster-600",
+            "at": [2, 0, 9]
+          },
+          {
+            "id": "thruster-3",
+            "part": "thruster-600",
+            "at": [-3, -2, 9]
+          },
+          {
+            "id": "thruster-4",
+            "part": "thruster-600",
+            "at": [2, -2, 9]
+          }
+        ]
+      },
+      "layout": {
+        "parts": [
+          {
+            "id": "coolant-1",
+            "part": "coolant-300",
+            "at": [-3, -2, 4],
+            "axes": "xyz",
+            "label": "MAIN COOLANT"
+          },
+          {
+            "id": "coolant-2",
+            "part": "coolant-100",
+            "at": [2, -2, 6],
+            "axes": "xyz",
+            "label": "BACKUP COOLANT"
+          },
+          {
+            "id": "regulator-1",
+            "part": "regulator-4",
+            "at": [-2, 0, 5],
+            "axes": "xyz"
+          },
+          {
+            "id": "regulator-2",
+            "part": "regulator-4",
+            "at": [2, 0, 6],
+            "axes": "xyz"
+          },
+          {
+            "id": "computer",
+            "part": "computer-1",
+            "at": [2, -2, 4],
+            "axes": "xyz"
+          },
+          {
+            "id": "reactor",
+            "part": "reactor-800",
+            "at": [-1, -2, 6],
+            "axes": "xyz"
+          },
+          {
+            "id": "battery",
+            "part": "battery-200",
+            "at": [-3, -2, 6],
+            "axes": "xyz"
+          },
+          {
+            "id": "gyro",
+            "part": "gyro-600",
+            "at": [-1, -2, -3],
+            "axes": "xyz"
+          },
+          {
+            "id": "hold",
+            "part": "cargo-85",
+            "at": [-1, -2, 0],
+            "axes": "xyz"
+          },
+          {
+            "id": "radar",
+            "part": "radar-x10",
+            "at": [-1, -2, -5],
+            "axes": "xyz"
+          },
+          {
+            "id": "passive",
+            "part": "passive-radar-1",
+            "at": [0, 1, -3],
+            "axes": "xyz"
+          },
+          {
+            "id": "infrared",
+            "part": "infrared-1",
+            "at": [0, 0, -7],
+            "axes": "xyz"
+          },
+          {
+            "id": "spectrometer",
+            "part": "spectrometer-1",
+            "at": [0, -1, -7],
+            "axes": "xyz"
+          },
+          {
+            "id": "tank-1",
+            "part": "tank-20",
+            "at": [-3, 0, 0],
+            "axes": "xyz"
+          },
+          {
+            "id": "tank-2",
+            "part": "tank-20",
+            "at": [2, 0, 0],
+            "axes": "xyz"
+          },
+          {
+            "id": "tank-3",
+            "part": "tank-20",
+            "at": [-3, -2, 0],
+            "axes": "xyz"
+          },
+          {
+            "id": "tank-4",
+            "part": "tank-20",
+            "at": [2, -2, 0],
+            "axes": "xyz"
+          }
+        ],
+        "mounts": [
+          {
+            "id": "laser-1",
+            "part": "mining-laser-60",
+            "hardpoint": "hardpoint-1",
+            "turned": false
+          },
+          {
+            "id": "laser-2",
+            "part": "mining-laser-60",
+            "hardpoint": "hardpoint-2",
+            "turned": false
+          },
+          {
+            "id": "ciws",
+            "part": "ciws-20",
+            "hardpoint": "hardpoint-3",
+            "turned": false
+          },
+          {
+            "id": "lock-radar",
+            "part": "lock-radar-1",
+            "hardpoint": "hardpoint-4",
+            "turned": false
+          },
+          {
+            "id": "radiator-1",
+            "part": "radiator-64",
+            "hardpoint": "hardpoint-5",
+            "turned": false
+          },
+          {
+            "id": "radiator-2",
+            "part": "radiator-64",
+            "hardpoint": "hardpoint-6",
+            "turned": false
+          },
+          {
+            "id": "radiator-3",
+            "part": "radiator-64",
+            "hardpoint": "hardpoint-7",
+            "turned": false
+          },
+          {
+            "id": "radiator-4",
+            "part": "radiator-64",
+            "hardpoint": "hardpoint-8",
+            "turned": false
+          }
+        ]
+      },
+      "config": {
+        "powerOrder": [
+          "computer",
+          "coolant-1",
+          "coolant-2",
+          "thruster-1",
+          "thruster-2",
+          "thruster-3",
+          "thruster-4",
+          "gyro",
+          "infrared",
+          "passive",
+          "ciws",
+          "lock-radar",
+          "laser-1",
+          "laser-2",
+          "spectrometer",
+          "radar",
+          "reactor",
+          "battery"
+        ],
+        "off": [],
+        "lines": [
+          {
+            "id": "line-1",
+            "name": "REACTOR",
+            "tank": "coolant-1",
+            "valve": {
+              "block": "regulator-1",
+              "number": 1
+            },
+            "open": true,
+            "shuts": {
+              "onLeak": true,
+              "onLowWater": false,
+              "onHotWater": false
+            },
+            "parts": ["reactor"]
+          },
+          {
+            "id": "line-2",
+            "name": "RADIATORS",
+            "tank": "coolant-1",
+            "valve": {
+              "block": "regulator-1",
+              "number": 2
+            },
+            "open": true,
+            "shuts": {
+              "onLeak": true,
+              "onLowWater": false,
+              "onHotWater": false
+            },
+            "parts": ["radiator-1", "radiator-2", "radiator-3", "radiator-4"]
+          },
+          {
+            "id": "line-3",
+            "name": "SYSTEMS",
+            "tank": "coolant-1",
+            "valve": {
+              "block": "regulator-1",
+              "number": 3
+            },
+            "open": true,
+            "shuts": {
+              "onLeak": true,
+              "onLowWater": false,
+              "onHotWater": false
+            },
+            "parts": ["thruster-1", "thruster-2", "thruster-3", "thruster-4", "computer", "battery", "gyro"]
+          },
+          {
+            "id": "line-4",
+            "name": "SENSORS",
+            "tank": "coolant-1",
+            "valve": {
+              "block": "regulator-1",
+              "number": 4
+            },
+            "open": true,
+            "shuts": {
+              "onLeak": true,
+              "onLowWater": false,
+              "onHotWater": false
+            },
+            "parts": ["radar", "passive", "infrared", "spectrometer", "lock-radar"]
+          },
+          {
+            "id": "line-5",
+            "name": "WEAPONS",
+            "tank": "coolant-1",
+            "valve": {
+              "block": "regulator-2",
+              "number": 1
+            },
+            "open": true,
+            "shuts": {
+              "onLeak": true,
+              "onLowWater": false,
+              "onHotWater": false
+            },
+            "parts": ["ciws"]
+          },
+          {
+            "id": "line-6",
+            "name": "MINING",
+            "tank": "coolant-1",
+            "valve": {
+              "block": "regulator-2",
+              "number": 2
+            },
+            "open": true,
+            "shuts": {
+              "onLeak": true,
+              "onLowWater": false,
+              "onHotWater": false
+            },
+            "parts": ["laser-1", "laser-2"]
+          },
+          {
+            "id": "line-7",
+            "name": "REACTOR 2",
+            "tank": "coolant-2",
+            "valve": {
+              "block": "regulator-2",
+              "number": 3
+            },
+            "open": true,
+            "shuts": {
+              "onLeak": true,
+              "onLowWater": false,
+              "onHotWater": false
+            },
+            "parts": ["reactor"]
+          },
+          {
+            "id": "line-8",
+            "name": "RADIATORS 2",
+            "tank": "coolant-2",
+            "valve": {
+              "block": "regulator-2",
+              "number": 4
+            },
+            "open": true,
+            "shuts": {
+              "onLeak": true,
+              "onLowWater": false,
+              "onHotWater": false
+            },
+            "parts": ["radiator-1", "radiator-2", "radiator-3", "radiator-4"]
+          }
+        ],
+        "feeds": {
+          "thruster-1": "tank-1",
+          "thruster-2": "tank-2",
+          "thruster-3": "tank-3",
+          "thruster-4": "tank-4"
+        },
+        "start": {
+          "radiatorsOut": true,
+          "weaponsFree": {
+            "autocannon": true,
+            "ciws": true,
+            "railgun": true
+          },
+          "fireFromM": {
+            "autocannon": null,
+            "ciws": null,
+            "railgun": null
+          }
+        }
+      }
+    }
+  ]
+}

@@ -19,15 +19,18 @@ interface Box {
 export function recordDrawing(width: number, height: number, textSize = 10) {
   const written: Written[] = []
   const shapes: Box[] = []
+  const strokes: { color: string; corners: { x: number; y: number }[] }[] = []
   let corners: { x: number; y: number }[] = []
   const widthOf = (text: string) => text.length * textSize * 0.6
   const corner = (x: number, y: number) => void corners.push({ x, y })
   const pen = {
     textAlign: 'left',
+    strokeStyle: '',
     measureText: (text: string) => ({ width: widthOf(text) }),
     beginPath: () => void (corners = []),
     moveTo: corner,
     lineTo: corner,
+    stroke: () => void strokes.push({ color: String(pen.strokeStyle), corners }),
     fill() {
       const [xs, ys] = [corners.map(({ x }) => x), corners.map(({ y }) => y)]
       shapes.push({ left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) })
@@ -64,5 +67,10 @@ export function recordDrawing(width: number, height: number, textSize = 10) {
       ),
     )
   const texts = () => written.map(({ text }) => text)
-  return { drawing, texts, names, clashes, covered, fills: () => shapes.length }
+  /** The middles of the crosses drawn in a colour: four lines around one place. */
+  const crosses = (color: string) =>
+    strokes
+      .filter((stroke) => stroke.color === color && stroke.corners.length === 8)
+      .map(({ corners }) => ({ x: corners[0].x / 2 + corners[2].x / 2, y: corners[0].y }))
+  return { drawing, crosses, texts, names, clashes, covered, fills: () => shapes.length }
 }

@@ -1,23 +1,23 @@
 import { moveOn, type Motion } from '../math/motion.ts'
-import { addScaled, dot, sub, type Vec3 } from '../math/vec3.ts'
+import { addScaled, type Vec3 } from '../math/vec3.ts'
 
 /**
- * What a lock radar makes of its target. It measures several times a second, always with a small error, and this averages the
- * measurements into a best guess of position, velocity and acceleration (a Kalman filter).
+ * A best guess of the position, velocity and acceleration of something that is measured several times a second, always with a
+ * small error. It averages all the measurements, and forgets the old ones as quickly as it has to (a Kalman filter).
  */
 export interface LockEstimate extends Motion {
   time: number
   /** How unsure each of the three is, and how their errors go together. It is the same along every axis. */
   spread: { pp: number; pv: number; pa: number; vv: number; va: number; aa: number }
+  /** How quickly the thrust of the target may change, in (m/s²)² each second. 0 for something that is sure to go on as it does. */
+  restlessness: number
 }
 
 /** What the target could be doing before anything is known, and after it does something unexpected. */
 const UNKNOWN_SPEED_MPS = 1200
 const POSSIBLE_THRUST_MPS2 = 15
-/** How quickly the target's thrust drifts as it turns, in (m/s²)² each second. */
-const RESTLESSNESS = 0.03
-/** If a measurement is further off than this (squared, in units of its own error), the target has fired or cut its thrusters. */
-const SURPRISE = 18
+/** How quickly the thrust of a ship changes as it turns, in (m/s²)² each second. */
+export const RESTLESSNESS = 0.03
 
 /** Good enough to shoot by. */
 const STEADY_SPEED_ERROR_MPS = 5
@@ -40,6 +40,7 @@ export function startLock(
     velocity: known?.velocity ?? { x: 0, y: 0, z: 0 },
     acceleration: { x: 0, y: 0, z: 0 },
     spread: { pp: errorM ** 2, pv: 0, pa: 0, vv: speedError ** 2, va: 0, aa: POSSIBLE_THRUST_MPS2 ** 2 },
+    restlessness: RESTLESSNESS,
   }
 }
 
@@ -52,7 +53,7 @@ export function advanceLock(estimate: LockEstimate, time: number): void {
   const pvLater = pv + d * vv + h * va
   const paLater = pa + d * va + h * aa
   const vaLater = va + d * aa
-  const q = RESTLESSNESS
+  const q = estimate.restlessness
   Object.assign(estimate, moveOn(estimate, d))
   estimate.time = time
   estimate.spread = {
@@ -65,17 +66,9 @@ export function advanceLock(estimate: LockEstimate, time: number): void {
   }
 }
 
-/** Takes in one measured position. */
-export function measureLock(estimate: LockEstimate, measured: Vec3, errorM: number, time: number): void {
-  advanceLock(estimate, time)
-  const offBy = sub(measured, estimate.position)
-  const { spread } = estimate
-  if (dot(offBy, offBy) > SURPRISE * (spread.pp + errorM ** 2)) {
-    spread.pp += errorM ** 2 + 100
-    spread.vv += POSSIBLE_THRUST_MPS2 ** 2
-    spread.aa += POSSIBLE_THRUST_MPS2 ** 2
-  }
-  const { pp, pv, pa, vv, va, aa } = spread
+/** Corrects the guess by a measurement that is this far off it. The surer it was, the less that changes. */
+export function takeIn(estimate: LockEstimate, offBy: Vec3, errorM: number): void {
+  const { pp, pv, pa, vv, va, aa } = estimate.spread
   const total = pp + errorM ** 2
   estimate.position = addScaled(estimate.position, offBy, pp / total)
   estimate.velocity = addScaled(estimate.velocity, offBy, pv / total)

@@ -5,7 +5,7 @@ import { isSteady } from '../../src/sim/computer/lock.ts'
 import { createPicture } from '../../src/sim/computer/picture.ts'
 import { viewTrack } from '../../src/sim/computer/target.ts'
 import { moveOn } from '../../src/sim/math/motion.ts'
-import { distance, vec3 } from '../../src/sim/math/vec3.ts'
+import { distance, dot, normalize, sub, vec3 } from '../../src/sim/math/vec3.ts'
 import type { Battlefield } from '../../src/sim/sensors/runSensors.ts'
 import { componentsOf, type Ship } from '../../src/sim/ship.ts'
 import { facingSouth, field, KM, rock, ship, trackOf, transmit, watch } from './battlefield.ts'
@@ -19,6 +19,11 @@ const lockOn = (battlefield: Battlefield, me: Ship, them: Ship) => {
   transmit(me, false)
   me.targetId = trackOf(battlefield, them)!.id
   dish(me).state.on = true
+}
+
+/** Breaks everything on a ship that can hear radars. */
+const deafen = (ship: Ship) => {
+  for (const part of [...componentsOf(ship, 'passiveRadar'), ...componentsOf(ship, 'radar')]) part.integrity = 0
 }
 
 describe('the lock radar', () => {
@@ -85,12 +90,53 @@ describe('the lock radar', () => {
       them.acceleration = vec3(turn % 2 ? 18 : -18, 0, 0)
       watch(battlefield, 4, () => {
         const track = trackOf(battlefield, them)!
-        if (viewTrack(track, me, battlefield.time)!.locked) usable++
+        if (track.lock?.settled && viewTrack(track, me, battlefield.time)!.solution) usable++
         if (!isSteady(track.lock!.estimate)) unsure++
       })
     }
     assert.equal(usable, 4 * 80)
     assert.ok(unsure > 80, 'dodging does make it less sure')
+  })
+
+  it('follows a target that switches its engine on and off without jumping about', () => {
+    const jumps: number[] = []
+    const errors: number[] = []
+    for (let seed = 1; seed <= 5; seed++) {
+      const { them, battlefield } = chase(seed)
+      them.acceleration = vec3(0, 0, 0)
+      watch(battlefield, 8)
+      for (let turn = 0; turn < 6; turn++) {
+        them.acceleration = turn % 2 ? vec3(0, 0, 0) : vec3(17, 0, 5)
+        let before = trackOf(battlefield, them)!.fix!.velocity
+        watch(battlefield, 5, () => {
+          const { velocity } = trackOf(battlefield, them)!.fix!
+          jumps.push(distance(velocity, before))
+          errors.push(distance(velocity, them.velocity))
+          before = velocity
+        })
+      }
+    }
+    const share = (values: number[], part: number) => values.sort((a, b) => a - b)[Math.floor(values.length * part)]
+    assert.ok(share(errors, 0.9) < 19, `up to ${share(errors, 0.9).toFixed(1)} m/s off`)
+    assert.ok(share(jumps, 0.99) < 14, `jumps by ${share(jumps, 0.99).toFixed(1)} m/s`)
+  })
+
+  it('knows at once how fast a target comes closer, also when that changes', () => {
+    const errors: number[] = []
+    for (let seed = 1; seed <= 5; seed++) {
+      const { me, them, battlefield } = chase(seed)
+      watch(battlefield, 8)
+      for (let turn = 0; turn < 4; turn++) {
+        them.acceleration = turn % 2 ? vec3(0, 0, 0) : vec3(0, 0, 18)
+        watch(battlefield, 5, () => {
+          const { velocity } = trackOf(battlefield, them)!.fix!
+          const towards = normalize(sub(them.position, me.position))
+          errors.push(Math.abs(dot(sub(velocity, them.velocity), towards)))
+        })
+      }
+    }
+    const typical = errors.sort((a, b) => a - b)[Math.floor(errors.length * 0.95)]
+    assert.ok(typical < 4, `up to ${typical.toFixed(1)} m/s off`)
   })
 
   it('is heard by the ship it points at and by nobody else, not even one 5 degrees away', () => {
@@ -111,9 +157,9 @@ describe('the lock radar', () => {
     assert.equal(nearby.lockWarningS, null)
   })
 
-  it('goes unnoticed by a target whose passive radar is broken', () => {
+  it('goes unnoticed by a target that can’t listen any more', () => {
     const { me, them, battlefield } = chase()
-    componentsOf(them, 'passiveRadar')[0].integrity = 0
+    deafen(them)
     them.lockWarningS = null
     battlefield.pictures[1] = createPicture(1)
     watch(battlefield, 5)
@@ -140,7 +186,7 @@ describe('the lock radar', () => {
       const friend = ship(0, 200, 0, 0)
       const them = ship(1, 5 * KM, 0, -25 * KM, facingSouth)
       componentsOf(them, 'radar')[0].state.transmitting = true
-      componentsOf(listener === 'me' ? friend : me, 'passiveRadar')[0].enabled = false
+      deafen(listener === 'me' ? friend : me)
       const battlefield = field([me, friend, them])
       watch(battlefield, 3)
       const track = trackOf(battlefield, them)!
@@ -177,7 +223,7 @@ describe('the lock radar', () => {
     dish(me).state.on = true
     watch(battlefield, 8)
     assert.ok(track.lock)
-    assert.equal(track.moved || isMoving(track.estimate!), false)
+    assert.equal(track.moved || isMoving(track.estimate!, null), false)
   })
 })
 

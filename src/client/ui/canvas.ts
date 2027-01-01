@@ -26,6 +26,8 @@ export function createCanvas(className: string) {
   resize.observe(element)
   return {
     element,
+    /** Its size on the page, as it was last measured. */
+    size: () => ({ width, height }),
     /** Clears the canvas and gives back what is needed to draw on it, or null while it has no size. */
     begin(): Drawing | null {
       if (width === 0 || height === 0) return null

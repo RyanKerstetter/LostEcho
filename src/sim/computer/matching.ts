@@ -1,7 +1,7 @@
-import { addMat, diagonal, invert, type Mat3, mulVec, scaleMat, widest } from '../math/mat3.ts'
+import { addMat, diagonal, invert, type Mat3, mulVec, scaleMat, trace, widest } from '../math/mat3.ts'
 import { distance, dot, sub, type Vec3 } from '../math/vec3.ts'
 import type { Bearing, Echo, Sighting } from '../sensors/readings.ts'
-import { classify } from './classify.ts'
+import { guessOf } from './classify.ts'
 import { directionTo, HARDEST_BURN_MPS2, LONGEST_BURN_S, triangulate } from './estimate.ts'
 import type { Track } from './picture.ts'
 
@@ -39,17 +39,23 @@ export const DRIFT_RAD_PER_S = 0.012
  * side by side would otherwise be given each other's readings. Gives back an item for each reading, or null for those that fit
  * nothing.
  */
-function pairUp<R, T>(readings: readonly R[], items: readonly T[], score: (item: T, reading: R) => number | null) {
+function pairUp<R, T>(
+  readings: readonly R[],
+  items: readonly T[],
+  score: (item: T, reading: R, t: number, r: number) => number | null,
+  /** The items that could go with a reading, by their place in the list. Every other one fits it too badly for sure. */
+  worthTrying: (r: number) => Iterable<number> = () => items.keys(),
+) {
   const pairs: { r: number; t: number; cost: number }[] = []
   const costs = readings.map(() => new Map<number, number>())
-  readings.forEach((reading, r) =>
-    items.forEach((item, t) => {
-      const cost = score(item, reading)
-      if (cost === null) return
+  readings.forEach((reading, r) => {
+    for (const t of worthTrying(r)) {
+      const cost = score(items[t], reading, t, r)
+      if (cost === null) continue
       pairs.push({ r, t, cost })
       costs[r].set(t, cost)
-    }),
-  )
+    }
+  })
   pairs.sort((a, b) => a.cost - b.cost)
   const itemOf = new Map<number, number>()
   const readingOf = new Map<number, number>()
@@ -96,7 +102,7 @@ function strayed(track: Track, time: number): { metres: number; mps: number } {
 
 /** Where a dot was left that has never been seen to move, if that is a while ago. */
 function restingPlace(track: Track, time: number): Vec3 | null {
-  return classify(track).guess !== 'ship' && sinceMeasured(track, time) > RESTS_AFTER_S ? track.seenAt : null
+  return guessOf(track) !== 'ship' && sinceMeasured(track, time) > RESTS_AFTER_S ? track.seenAt : null
 }
 
 /** Seconds since a radar, or two directions that crossed, gave a signal's position. A single direction doesn't count. */
@@ -106,15 +112,33 @@ export const sinceMeasured = (track: Track, time: number): number =>
 const determinant = ([a, b, c, d, e, f, g, h, i]: Mat3): number =>
   a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
 
-/** How badly a measured position fits a signal, or null if it can't be the same thing. */
-export function fitPosition(track: Track, position: Vec3, uncertainty: Mat3, time: number): number | null {
+/** Where to look for a signal, how far off that may be, and how much the error of a new measurement counts on top of that. */
+interface Place {
+  position: Vec3
+  spread: Mat3
+  weight: 1 | 2
+}
+
+function placeOf(track: Track, time: number): Place | null {
   const known = whereabouts(track)
   if (!known) return null
   const rest = restingPlace(track, time)
-  const spread = rest
-    ? addMat(scaleMat(uncertainty, 2), diagonal(RESTING_ERROR_M ** 2))
-    : addMat(addMat(known.pp, uncertainty), diagonal(strayed(track, time).metres ** 2))
-  const offBy = sub(position, rest ?? known.position)
+  return rest
+    ? { position: rest, spread: diagonal(RESTING_ERROR_M ** 2), weight: 2 }
+    : { position: known.position, spread: addMat(known.pp, diagonal(strayed(track, time).metres ** 2)), weight: 1 }
+}
+
+/** How badly a measured position fits a signal, or null if it can't be the same thing. */
+export function fitPosition(
+  track: Track,
+  position: Vec3,
+  uncertainty: Mat3,
+  time: number,
+  place: Place | null = placeOf(track, time),
+): number | null {
+  if (!place) return null
+  const spread = addMat(place.spread, place.weight === 1 ? uncertainty : scaleMat(uncertainty, place.weight))
+  const offBy = sub(position, place.position)
   // Most pairs are nowhere near each other. This is much quicker than working out the exact answer.
   if (dot(offBy, offBy) > FARTHEST * (spread[0] + spread[4] + spread[8])) return null
   const inverse = invert(spread)
@@ -141,39 +165,121 @@ export function fitSpeed(track: Track, echo: Pick<Echo, 'direction' | 'speedAway
 const mayBeRock = ({ speedAway, breakingUp }: Pick<Echo, 'speedAway' | 'breakingUp'>): boolean =>
   Math.abs(speedAway) < STILL_MPS && !breakingUp
 
-function fitEcho(track: Track, echo: Echo, time: number): number | null {
-  const place = fitPosition(track, echo.position, echo.uncertainty, time)
+function fitEcho(track: Track, echo: Echo, time: number, expected: Place): number | null {
+  const place = fitPosition(track, echo.position, echo.uncertainty, time, expected)
+  if (place === null) return null
   const speed = fitSpeed(track, echo, time)
   const known = whereabouts(track)
-  if (place === null || speed === null || !known) return null
-  if (mayBeRock(echo) && classify(track).guess === 'ship' && widest(known.pp).along > PLACE_KNOWN_M) return null
+  if (speed === null || !known) return null
+  if (mayBeRock(echo) && guessOf(track) === 'ship' && widest(known.pp).along > PLACE_KNOWN_M) return null
   const size = track.echo ? Math.log(echo.crossSectionM2 / track.echo.crossSectionM2) : 0
   return place + speed + 0.35 * size ** 2
+}
+
+/** How far off something with this spread may be and still be the same thing. */
+const reachOf = (spread: Mat3): number => Math.sqrt(FARTHEST * trace(spread))
+/** Signals are looked up in squares. The smallest are this size, and each larger sort is this many times as large. */
+const SQUARE_M = 20_000
+const LARGER = 4
+
+/**
+ * Finds the signals near a place, because trying thousands of echoes with thousands of signals would take too long. Those that
+ * are known less well are kept apart, in larger squares, so that they don't make the search wider for all the others.
+ */
+function sortByPlace(places: readonly Place[]): (position: Vec3, uncertainty: Mat3) => number[] {
+  /** For each size, what is in every square, by its row and then its column. */
+  const sorts = new Map<number, Map<number, Map<number, number[]>>>()
+  places.forEach(({ position, spread }, t) => {
+    const steps = Math.ceil(Math.log(reachOf(spread) / SQUARE_M) / Math.log(LARGER))
+    const sizeM = SQUARE_M * LARGER ** Math.max(0, steps)
+    const rows = entry(sorts, sizeM, () => new Map<number, Map<number, number[]>>())
+    const row = entry(rows, Math.floor(position.x / sizeM), () => new Map<number, number[]>())
+    entry(row, Math.floor(position.z / sizeM), () => []).push(t)
+  })
+  return ({ x, z }, uncertainty) => {
+    const near: number[] = []
+    const reachM = reachOf(uncertainty) * Math.SQRT2
+    for (const [sizeM, rows] of sorts) {
+      // Nothing in a square of this size could be further than that from where it is thought to be.
+      const [reach, square] = [reachM + sizeM, (metres: number) => Math.floor(metres / sizeM)]
+      const [first, last] = [square(z - reach), square(z + reach)]
+      for (let i = square(x - reach); i <= square(x + reach); i++) {
+        const row = rows.get(i)
+        if (row) for (let j = first; j <= last; j++) for (const t of row.get(j) ?? []) near.push(t)
+      }
+    }
+    return near
+  }
+}
+
+function entry<K, V>(map: Map<K, V>, key: K, create: () => V): V {
+  let value = map.get(key)
+  if (value === undefined) map.set(key, (value = create()))
+  return value
 }
 
 /** Finds the signal that each echo of a radar sweep belongs to. */
 export function matchEchoes(tracks: readonly Track[], echoes: readonly Echo[], time: number): (Track | null)[] {
   const located = tracks.filter((track) => whereabouts(track) !== null)
-  const found = pairUp(echoes, located, (track, echo) => fitEcho(track, echo, time))
+  const places = located.map((track) => placeOf(track, time)!)
+  const near = sortByPlace(places)
+  const found = pairUp(
+    echoes,
+    located,
+    (track, echo, t) => fitEcho(track, echo, time, places[t]),
+    (r) => near(echoes[r].position, echoes[r].uncertainty),
+  )
 
-  // Signals of which only the direction is known. A rock may well lie in that direction too, so take the echo of something
-  // that moves. Without one, take an echo that doesn't move only if there is no other, and the direction is exact enough.
+  // Signals of which only the direction is known. A rock may well lie in that direction too, so only take the echo of something
+  // that moves. Which of the others it might be takes longer to find out: see `pointsAt`.
   const directions = tracks.filter((track) => whereabouts(track) === null)
-  const spare = (moving: boolean) =>
-    echoes.flatMap((echo, i) => (found[i] === null && Math.abs(echo.speedAway) > STILL_MPS === moving ? [i] : []))
   for (const track of directions) {
-    const inLine = (moving: boolean) =>
-      spare(moving).flatMap((i) => {
-        const cost = fitDirections(track, echoes[i].position, time)
-        return cost === null ? [] : [{ i, cost }]
-      })
-    const moving = inLine(true).sort((a, b) => a.cost - b.cost)
-    const still = inLine(false)
-    const onlyOne = moving.length === 0 && still.length === 1 && track.infrared !== null
-    const best = moving[0] ?? (onlyOne ? still[0] : undefined)
-    if (best) found[best.i] = track
+    let best: { i: number; cost: number } | null = null
+    echoes.forEach(({ position, speedAway }, i) => {
+      if (found[i] || Math.abs(speedAway) <= STILL_MPS) return
+      const cost = fitDirections(track, position, time)
+      if (cost !== null && cost < (best?.cost ?? Infinity)) best = { i, cost }
+    })
+    if (best) found[(best as { i: number }).i] = track
   }
   return found
+}
+
+/** No ship gives an echo bigger than this. */
+const LARGEST_SHIP_M2 = 600
+/**
+ * Each time that a source of heat is seen, a dot in the same direction gains some points, and one that is off loses some. The
+ * direction to the right one is off by about 2 on average, squared and in units of its error.
+ */
+const POINTS_PER_LOOK = 6
+/** It is the right one when it has this many points, and this many more than any other. That takes eight looks or more. */
+const POINTS_NEEDED = 30
+const POINTS_AHEAD = 15
+
+/**
+ * Finds the dot that a source of heat must be, if only its direction is known. It takes several looks from somewhere, because
+ * each is a little off, and because something far behind a dot may be passing by. Gives null as long as that isn't clear.
+ */
+export function pointsAt(track: Track, bearings: readonly Bearing[], dots: Iterable<Track>): Track | null {
+  const points = new Map<string, number>()
+  let best: Track | null = null
+  let [most, next] = [0, 0]
+  for (const dot of dots) {
+    if (dot === track || !dot.fix || !dot.echo || dot.echo.crossSectionM2 > LARGEST_SHIP_M2) continue
+    if (guessOf(dot) === 'ship') continue
+    let sum = points.get(dot.id) ?? track.suspects.get(dot.id) ?? 0
+    for (const { origin, direction, errorRad } of bearings) {
+      const { direction: expected, range } = directionTo(origin, dot.fix.position)
+      const spread = errorRad ** 2 + (dot.fix.errorAcrossM / range) ** 2
+      sum += POINTS_PER_LOOK - angleBetween(direction, expected) ** 2 / spread
+    }
+    if (sum <= 0) continue
+    points.set(dot.id, sum)
+    if (sum > most) [best, most, next] = [dot, sum, most]
+    else next = Math.max(next, sum)
+  }
+  track.suspects = points
+  return most >= POINTS_NEEDED && most - next >= POINTS_AHEAD ? best : null
 }
 
 /** How badly a position fits every direction in which a signal was noticed lately, or null if it isn't in one of them. */
@@ -198,12 +304,25 @@ export const cannotBeOne = (patterns: Iterable<string>, others: Iterable<string>
   return [...patterns].some((a) => all.some((b) => a !== b && kindOf(a) === kindOf(b)))
 }
 
+/** Where the directions in a sighting cross. Only worked out if anyone asks, and then only once. */
+type Crossing = () => ReturnType<typeof triangulate>
+
+function crossingOf(bearings: Bearing[]): Crossing {
+  let known: { crossed: ReturnType<typeof triangulate> } | null = null
+  return () => (known ??= { crossed: triangulate(bearings) }).crossed
+}
+
 /** How badly the directions in a sighting fit a signal, or null if it can't be the same thing. */
-export function fitSighting(track: Track, { bearings, pattern }: Sighting, time: number): number | null {
+export function fitSighting(
+  track: Track,
+  { bearings, pattern }: Sighting,
+  time: number,
+  crossing: Crossing = crossingOf(bearings),
+): number | null {
   if (bearings.length === 0 || (pattern && cannotBeOne([pattern], track.patterns))) return null
   const known = whereabouts(track)
   if (!known) return fitDirectionOnly(track, bearings, time)
-  if (classify(track).guess !== 'ship') return fitCrossing(track, bearings, time)
+  if (guessOf(track) !== 'ship') return fitCrossing(track, crossing(), time)
   const { metres } = strayed(track, time)
   let total = 0
   for (const { origin, direction, errorRad } of bearings) {
@@ -236,8 +355,7 @@ function fitDirectionOnly(track: Track, bearings: readonly Bearing[], time: numb
 }
 
 /** What seemed to be a rock can only turn out to be a ship if its position is certain: rocks are everywhere. */
-function fitCrossing(track: Track, bearings: Bearing[], time: number): number | null {
-  const crossed = triangulate(bearings)
+function fitCrossing(track: Track, crossed: ReturnType<typeof triangulate>, time: number): number | null {
   if (!crossed || widest(crossed.uncertainty).along > PLACE_KNOWN_M) return null
   return fitPosition(track, crossed.position, crossed.uncertainty, time) === null ? null : 0
 }
@@ -247,4 +365,7 @@ export const matchSightings = (
   tracks: readonly Track[],
   sightings: readonly Sighting[],
   time: number,
-): (Track | null)[] => pairUp(sightings, tracks, (track, sighting) => fitSighting(track, sighting, time))
+): (Track | null)[] => {
+  const crossings = sightings.map(({ bearings }) => crossingOf(bearings))
+  return pairUp(sightings, tracks, (track, sighting, _, r) => fitSighting(track, sighting, time, crossings[r]))
+}

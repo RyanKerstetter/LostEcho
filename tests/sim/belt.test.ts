@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { blockingRock, createBelt, type Rock, secondsToImpact, surfaceRadius } from '../../src/sim/belt.ts'
+import {
+  blockingRock,
+  createBelt,
+  reachTowards,
+  type Rock,
+  secondsToImpact,
+  surfaceRadius,
+} from '../../src/sim/belt.ts'
 import { createRng } from '../../src/sim/math/rng.ts'
-import { distance, vec3 } from '../../src/sim/math/vec3.ts'
+import { distance, dot, vec3 } from '../../src/sim/math/vec3.ts'
 import { SETTINGS } from '../../src/sim/settings.ts'
 
 const BELT = {
@@ -15,7 +22,7 @@ const BELT = {
   smallestBoulderM: 8,
 }
 const rockAt = (x: number, y: number, z: number, radiusM = 1000, id = 1): Rock => ({
-  id,
+  id: String(id),
   position: vec3(x, y, z),
   radiusM,
   seed: 11,
@@ -85,6 +92,26 @@ describe('rock shapes', () => {
     assert.ok(Math.min(...radii) >= 600)
     assert.ok(Math.max(...radii) - Math.min(...radii) > 150, 'expected visible lumps')
   })
+
+  it('reach as far to one side as their highest lump there', () => {
+    const rng = createRng(4)
+    for (let seed = 0; seed < 40; seed++) {
+      const rock = { ...rockAt(0, 0, 0), seed }
+      const way = rng.direction()
+      const reach = reachTowards(rock, way)
+      let highest = 0
+      for (let i = 0; i < 4000; i++) {
+        const other = rng.direction()
+        highest = Math.max(highest, surfaceRadius(rock, other) * dot(other, way))
+      }
+      assert.ok(reach > highest - 25 && reach < highest + 60, `${reach} m, and a lump at ${highest} m`)
+    }
+  })
+
+  it('are a plain ball if they stand for something else', () => {
+    const ball = { ...rockAt(0, 0, 0), isBall: true as const }
+    assert.ok(Math.abs(reachTowards(ball, vec3(0, 1, 0)) - 1400) < 1e-6)
+  })
 })
 
 describe('line of sight', () => {
@@ -92,7 +119,7 @@ describe('line of sight', () => {
   const to = vec3(0, 0, -50_000)
 
   it('is blocked by a rock in between', () => {
-    assert.equal(blockingRock([rockAt(0, 0, -20_000, 1000, 9)], from, to)?.id, 9)
+    assert.equal(blockingRock([rockAt(0, 0, -20_000, 1000, 9)], from, to)?.id, '9')
   })
 
   it('is clear when the rock is off to the side, beyond, or behind', () => {

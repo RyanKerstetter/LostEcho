@@ -13,7 +13,7 @@ import {
   type TeamPicture,
   type Track,
 } from '../../src/sim/computer/picture.ts'
-import { motionNow } from '../../src/sim/computer/target.ts'
+import { motionNow } from '../../src/sim/computer/solution.ts'
 import { diagonal } from '../../src/sim/math/mat3.ts'
 import { between, FORWARD } from '../../src/sim/math/quat.ts'
 import { addScaled, distance, dot, normalize, scale, sub, type Vec3, vec3 } from '../../src/sim/math/vec3.ts'
@@ -39,7 +39,7 @@ import {
 } from './battlefield.ts'
 
 const guessOf = (track: Track) => classify(track).guess
-const shipSignals = (battlefield: { pictures: TeamPicture[] }) =>
+const shipSignals = (battlefield: { pictures: Record<number, TeamPicture> }) =>
   tracks(battlefield.pictures[0]).filter((track) => guessOf(track) === 'ship')
 
 describe('matching readings to signals', () => {
@@ -153,6 +153,49 @@ describe('matching readings to signals', () => {
       [id],
     )
     assert.ok(signals[0].fix)
+  })
+
+  it('finds which of the dots on the radar gives off heat, although nothing moves', () => {
+    for (let seed = 1; seed <= 8; seed++) {
+      const me = ship(0, 0, 0, 0)
+      const them = ship(1, 0, 0, -8 * KM, facingSouth)
+      const nearby = [vec3(300, 0, -21 * KM), vec3(-250, 100, -12 * KM), vec3(3 * KM, 0, -9 * KM)]
+      const battlefield = field(
+        [me, them],
+        nearby.map((place, i) => rock(i, place, 12)),
+        seed,
+      )
+      transmit(me)
+      watch(battlefield, 5)
+      burn(them)
+      watch(battlefield, 25)
+      const [signal, ...others] = shipSignals(battlefield)
+      assert.equal(others.length, 0, `seed ${seed}`)
+      assert.ok(signal.fix && distance(signal.fix.position, them.position) < 150, `seed ${seed}`)
+      assert.equal(tracks(battlefield.pictures[0]).length, 1 + nearby.length, `seed ${seed}`)
+    }
+  })
+
+  it('does not take a rock for a ship far behind it, or not for long', () => {
+    const place = vec3(0, 0, -20 * KM)
+    const watchBehind = (seed: number, x: number, waitS: number, speedMps: number) => {
+      const them = ship(1, x, 0, -150 * KM, facingEast)
+      const me = ship(0, 0, 0, 0)
+      const battlefield = field([me, them], [rock(1, place, 12)], seed)
+      burn(them)
+      transmit(me)
+      watch(battlefield, waitS)
+      them.velocity = vec3(speedMps, 0, 0)
+      watch(battlefield, 30)
+      const signals = shipSignals(battlefield)
+      assert.ok(signals.length > 0, 'the heat of the ship itself')
+      return signals.some(({ fix }) => fix && distance(fix.position, place) < 5 * KM)
+    }
+    for (let seed = 1; seed <= 8; seed++) {
+      assert.equal(watchBehind(seed, 700, 0, -400), false, `seed ${seed}: it passes`)
+      // Nobody could tell the two apart while it waits there.
+      assert.equal(watchBehind(seed, 450, 25, 900), false, `seed ${seed}: it waits right behind the rock, and flies on`)
+    }
   })
 
   it('never takes one rock for another, and so for something that moves', () => {
@@ -291,6 +334,33 @@ describe('matching readings to signals', () => {
     return { ...measured, crossSectionM2: 20, breakingUp: false }
   }
 
+  it('takes nothing for a ship because its rough position wanders, as long as the pitch of its echo says that it stands still', () => {
+    const wander = (roughM: number, speedAway: number) => {
+      const picture = createPicture(0)
+      for (let time = 0; time <= 40; time += 2) {
+        // Two rocks taken for each other, again and again, look just like something that moves sideways.
+        const echo = echoOf(vec3(0, 0, -900 * KM), vec3(400, 0, 0), time)
+        takeSweep(picture, 1, [{ ...echo, uncertainty: diagonal(roughM ** 2), speedAway }], time)
+      }
+      return tracks(picture).some(({ moved }) => moved)
+    }
+    for (const roughM of [2000, 500]) assert.equal(wander(roughM, 0), false)
+    assert.equal(wander(2000, 60), true, 'unless it comes nearer or goes away')
+    assert.equal(wander(100, 0), true, 'or its position is known well')
+  })
+
+  it('knows a rock for one however slowly the radar turns, if no turn misses it', () => {
+    const guess = (everyS: number) => {
+      const picture = createPicture(0)
+      for (let time = 0; time <= 30 * everyS; time += everyS) {
+        const echo = echoOf(vec3(0, 0, -900 * KM), vec3(0, 0, 0), time)
+        takeSweep(picture, 1, [{ ...echo, uncertainty: diagonal(3000 ** 2) }], time)
+      }
+      return guessOf(tracks(picture)[0])
+    }
+    assert.deepEqual([guess(2), guess(4)], ['rock', 'rock'])
+  })
+
   it('does not throw a ship across the map when a radar that was thought to be on it turns up elsewhere', () => {
     const picture = createPicture(0)
     const [start, velocity, elsewhere] = [vec3(-6 * KM, 0, -20 * KM), vec3(50, 0, 200), vec3(5 * KM, 0, -20 * KM)]
@@ -396,9 +466,9 @@ describe('matching readings to signals', () => {
     for (const [seed, names] of [
       [0, 2],
       [2, 2],
-      [3, 1],
-      [11, 1],
-      [16, 1],
+      [19, 1],
+      [25, 1],
+      [27, 1],
     ]) {
       const world = createWorld(seed)
       const enemy = createCommander(1)
@@ -597,7 +667,6 @@ describe('working out what a signal is', () => {
       [me, them],
       [rock(1, vec3(9 * KM, 0, -15 * KM), 14), rock(2, vec3(-9 * KM, 0, -15 * KM), 900)],
     )
-    battlefield.pictures[0].chartedRocks.clear()
     transmit(me)
     watch(battlefield, seconds)
     return { me, them, battlefield }

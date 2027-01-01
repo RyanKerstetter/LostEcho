@@ -19,15 +19,19 @@ export const SETTINGS = {
   hill: { radiusM: 10_000, pointsToWin: 600 },
   /** Drawn on the map as the edge of the battle. Nothing stops a ship from leaving. */
   battleRadiusM: 25_000,
-  /** How far apart the two teams start. */
+  /** How far apart the two teams start. Every ship is half as far from the middle. */
   startGapM: 40_000,
   /**
-   * Each team starts at random places in a wedge this wide, as seen from the middle. Its ships are at least this far apart in
-   * it: the further, the better they can triangulate.
+   * Each team starts at random places in a wedge this wide, as seen from the middle, and no more than this far above or below it.
+   * Its ships are at least this far apart in it: the further, the better they can triangulate. Large teams are closer together,
+   * so that half of the wedge is always left to chance.
    */
   startWedgeDeg: 75,
+  startHeightM: 1500,
   startSeparationDeg: 25,
+  /** How many ships each team has unless the host picks others, and the most that can be picked. */
   shipsPerTeam: 2,
+  mostShipsPerTeam: 8,
   /** Lets players shoot test hits at their own ships, to try out the damage system. */
   testHits: true,
 }

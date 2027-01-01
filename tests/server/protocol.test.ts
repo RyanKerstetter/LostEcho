@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { readClientMessage } from '../../src/net/protocol.ts'
+import { smallHull, smallShip } from '../sim/blueprints.ts'
 
 const read = (value: unknown) => readClientMessage(JSON.stringify(value))
 const settings = { topSpeedMps: null, stopAtWaypoint: true, flybySpeedMps: 300, flybyDistanceM: 500, standoffM: 1500 }
@@ -26,10 +27,43 @@ describe('messages from a browser', () => {
       { type: 'autopilot', shipId: 1, mode: 'intercept' },
       { type: 'autopilot', shipId: 1, mode: 'flyby' },
       { type: 'autopilot', shipId: 1, mode: 'evade' },
+      { type: 'pointing', shipId: 1, mode: 'rock' },
+      { type: 'mine', shipId: 1, rockId: '-3,2,0' },
+      { type: 'mine', shipId: 1, rockId: null },
+      { type: 'laser', shipId: 1, on: true },
+      { type: 'scan', shipId: 1, rockId: '-3,2,0' },
+      { type: 'saveRock', shipId: 1, rockId: '-3,2,0', saved: true },
+      { type: 'dump', shipId: 1, item: 'ore--3,2,0' },
       { type: 'autopilotSettings', shipId: 1, settings },
       { type: 'autopilotSettings', shipId: 1, settings: { ...settings, topSpeedMps: 250 } },
     ])
       assert.deepEqual(read({ type: 'command', command }), { type: 'command', command })
+  })
+
+  it('can log a player in, save their ships and run a sandbox', () => {
+    for (const message of [
+      { type: 'hello', token: null },
+      { type: 'hello', token: 'abc_-123' },
+      { type: 'register', name: 'ADA' },
+      { type: 'save', ship: smallShip },
+      { type: 'delete', id: 'ship-a' },
+      { type: 'belt' },
+      { type: 'mode', mode: 'battle' },
+      { type: 'fleet', side: 'host', designId: 'brawler', add: true },
+      { type: 'fleet', side: 'guest', designId: 'ship-a', add: false },
+      { type: 'sameShips', same: false },
+      { type: 'start', fresh: true },
+      { type: 'sandbox', action: { type: 'spawn', designId: 'brawler', enemy: false, nearId: 3 } },
+      { type: 'sandbox', action: { type: 'spawn', designId: 'brawler', enemy: true, nearId: null } },
+      { type: 'sandbox', action: { type: 'remove', shipId: 3 } },
+      { type: 'sandbox', action: { type: 'developer', on: true } },
+      { type: 'sandbox', action: { type: 'changeTeam', shipId: 3 } },
+      { type: 'sandbox', action: { type: 'pilot', shipId: 3 } },
+      { type: 'sandbox', action: { type: 'refill', shipId: 3 } },
+      { type: 'command', command: { type: 'valve', shipId: 1, line: 'line-1', open: false } },
+    ])
+      assert.deepEqual(read(message), message, JSON.stringify(message))
+    assert.deepEqual(read({ type: 'register', name: '  ADA  ' }), { type: 'register', name: 'ADA' })
   })
 
   it('are thrown away when they are broken, unknown or the wrong shape', () => {
@@ -42,6 +76,21 @@ describe('messages from a browser', () => {
       { type: 'join' },
       { type: 'join', code: 5, token: null },
       { type: 'command' },
+      { type: 'hello' },
+      { type: 'hello', token: 'x'.repeat(200) },
+      { type: 'register', name: '' },
+      { type: 'register', name: 'X'.repeat(100) },
+      { type: 'save', ship: smallHull },
+      { type: 'save', ship: { ...smallShip, name: '' } },
+      { type: 'save', kind: 'planet', item: smallHull },
+      { type: 'save', ship: { ...smallShip, hull: { ...smallHull, wallMm: -1 } } },
+      { type: 'delete', id: '../..' },
+      { type: 'mode', mode: 'race' },
+      { type: 'start' },
+      { type: 'sandbox', action: { type: 'spawn', designId: 'brawler', enemy: 'yes', nearId: null } },
+      { type: 'sandbox', action: { type: 'remove' } },
+      { type: 'sandbox', action: { type: 'cheat', shipId: 3 } },
+      { type: 'command', command: { type: 'valve', shipId: 1, line: 'line-1' } },
       { type: 'command', command: { type: 'explode', shipId: 1 } },
       { type: 'command', command: { type: 'radar', shipId: '1', on: true } },
       { type: 'command', command: { type: 'radar', shipId: 1, on: 'yes' } },

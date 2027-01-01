@@ -3,11 +3,12 @@ import { stuckThrottle } from '../../sim/components/condition.ts'
 import type { Component } from '../../sim/components/kinds.ts'
 import { length } from '../../sim/math/vec3.ts'
 import { G0 } from '../../sim/physics.ts'
-import { canThrust, componentsOf, designOf, massOf, type Ship } from '../../sim/ship.ts'
+import { canThrust, componentsOf, massOf, type Ship } from '../../sim/ship.ts'
 import type { Game } from '../game.ts'
 import type { ColorName } from '../ui/colors.ts'
 import { h, key, setColor, setText, setVariable } from '../ui/dom.ts'
-import { speedText } from '../ui/format.ts'
+import { percentText, speedText } from '../ui/format.ts'
+import { fuelOf } from '../ui/fuel.ts'
 import type { Panel } from './panel.ts'
 
 /** One column for each thruster: a switch, and how hard it is pushing. */
@@ -15,15 +16,16 @@ export function createThrustersPanel(game: Game): Panel {
   const speed = h('output')
   const thrust = h('output')
   const mass = h('output')
-  const slots = designOf(game.piloted).slots.filter((slot) => slot.id.startsWith('thruster'))
-  const columns = slots.map((slot, i) => {
+  const fuel = h('output')
+  const deltaV = h('output')
+  const columns = componentsOf(game.piloted, 'thruster').map(({ slot }, i) => {
     const amount = h('output')
     const bar = h('div', { class: 'bar' }, h('i'))
     const status = h('span', { class: 'status' })
     const temperature = h('span', { class: 'temperature' })
     const power = key('OFF', () => {
       const thruster = componentsOf(game.piloted, 'thruster')[i]
-      game.order({ type: 'thruster', slot: slot.id, on: !isRunning(thruster) })
+      game.order({ type: 'thruster', slot, on: !isRunning(thruster) })
     })
     return {
       element: h(
@@ -52,7 +54,15 @@ export function createThrustersPanel(game: Game): Panel {
     element: h(
       'div',
       { class: 'thrusters' },
-      h('div', { class: 'summary' }, summary('THRUST', thrust), summary('SPEED', speed), summary('MASS', mass)),
+      h(
+        'div',
+        { class: 'summary' },
+        summary('THRUST', thrust),
+        summary('SPEED', speed),
+        summary('ΔV', deltaV),
+        summary('HYDROLOX', fuel),
+        summary('MASS', mass),
+      ),
       h('div', { class: 'columns' }, ...columns.map((column) => column.element)),
       h('div', { class: 'keys' }, h('div', { class: 'group' }, allOn.element, allOff.element)),
     ),
@@ -65,6 +75,11 @@ export function createThrustersPanel(game: Game): Panel {
       setColor(thrust, acceleration > 0 ? 'green' : 'white')
       setText(mass, `${(massOf(ship) / 1000).toFixed(1)} T`)
       setColor(mass, 'white')
+      const { share, deltaVMps } = fuelOf(ship)
+      setText(deltaV, speedText(deltaVMps))
+      setColor(deltaV, deltaVMps < length(ship.velocity) ? 'red' : 'white')
+      setText(fuel, percentText(share))
+      setColor(fuel, share < 0.25 ? 'yellow' : 'white')
       componentsOf(ship, 'thruster').forEach((thruster, i) => {
         const column = columns[i]
         const { thrustN } = thruster.state
@@ -105,7 +120,7 @@ function statusOf(ship: Ship, thruster: Component<'thruster'>): [string, ColorNa
   if (thruster.integrity <= 0) return ['DESTROYED', 'grey']
   if (!thruster.enabled) return ['SWITCHED OFF', 'grey']
   if (thruster.faults.length > 0) return [faultSpec(thruster.faults[0]).label, 'yellow']
-  if (!canThrust(ship, thruster)) return ['NO FUEL', 'red']
+  if (!canThrust(ship, thruster)) return ['NO HYDROLOX', 'red']
   if (thruster.integrity < 0.9) return ['DAMAGED', 'yellow']
   return ship.nav.autopilot === 'off' ? ['READY', 'white'] : ['AUTOPILOT', 'green']
 }

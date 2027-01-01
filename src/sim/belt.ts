@@ -1,16 +1,61 @@
 import { type Quat, normalizeQuat, unrotate } from './math/quat.ts'
 import { createRng, type Rng } from './math/rng.ts'
-import { addScaled, distance, dot, scale, sub, type Vec3 } from './math/vec3.ts'
+import { addScaled, cross, distance, dot, perpendicular, scale, sub, type Vec3 } from './math/vec3.ts'
+import type { AsteroidClass } from './minerals.ts'
 
 /** An asteroid. It never moves. Its lumps and craters come from its seed, so the server and the screen agree on them. */
 export interface Rock {
-  id: number
+  id: string
   position: Vec3
   /** Average size. The real surface is between about 0.6 and 1.4 times this. */
   radiusM: number
   seed: number
+  /** What sort of asteroid it is, which its colour gives away. The rocks of a battle don't have any. */
+  class?: AsteroidClass
 }
 
+/** Something that ships must keep clear of. */
+export interface Obstacle extends Rock {
+  /** It isn't really a rock, and has no lumps. */
+  isBall?: true
+}
+
+/** Many rocks, which can be found by where they are. */
+export interface RockField extends Iterable<Rock> {
+  get(id: string): Rock | undefined
+  /** At least those that a straight line touches. */
+  along(from: Vec3, to: Vec3): readonly Rock[]
+  /** At least those whose middle is this near. */
+  near(place: Vec3, withinM: number): readonly Rock[]
+}
+
+/** Where there are few rocks, a list will do. */
+export type Rocks = Iterable<Rock> | RockField
+/** No rock is bigger than this. */
+export const LARGEST_ROCK_M = 2200
+
+const isField = (rocks: Rocks): rocks is RockField => 'along' in rocks
+export const rocksAlong = (rocks: Rocks, from: Vec3, to: Vec3): Iterable<Rock> =>
+  isField(rocks) ? rocks.along(from, to) : rocks
+export const rocksNear = (rocks: Rocks, place: Vec3, withinM: number): Iterable<Rock> =>
+  isField(rocks) ? rocks.near(place, withinM) : rocks
+export function findRock(rocks: Rocks, id: string): Rock | undefined {
+  if (isField(rocks)) return rocks.get(id)
+  for (const rock of rocks) if (rock.id === id) return rock
+  return undefined
+}
+
+/** What players call a rock, such as 'KX-417'. */
+export function rockName(id: string): string {
+  let h = 2166136261
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619)
+  h = Math.imul(h ^ (h >>> 15), 2246822519)
+  const number = (h ^ (h >>> 13)) >>> 0
+  const letter = (at: number) => String.fromCharCode(65 + (at % 26))
+  return `${letter(number)}${letter(Math.floor(number / 26))}-${String(Math.floor(number / 676) % 1000).padStart(3, '0')}`
+}
+
+/** A disc of rocks, for a battle. The endless belt is in openBelt.ts. */
 export interface BeltSettings {
   radiusM: number
   thicknessM: number
@@ -29,7 +74,7 @@ const CLEAR_OF_BOULDERS_M = 1500
 /** Room to fly between any two rocks. */
 const GAP_M = 300
 const SMALLEST_SURFACE = 0.6
-const LARGEST_SURFACE = 1.4
+export const LARGEST_SURFACE = 1.4
 
 /**
  * Drops rocks at random into a flat disc. First come the mountains: any that land closer together than the spacing are
@@ -50,7 +95,7 @@ export function createBelt(settings: BeltSettings, rng: Rng, keepClear: Vec3[]):
       (rock) => distance(rock.position, position) < Math.max(spacingM, reachM + rock.radiusM * LARGEST_SURFACE + GAP_M),
     )
     if (crowded || keepClear.some((place) => distance(place, position) < clearM + reachM)) return false
-    rocks.push({ id: rocks.length, position, radiusM, seed: rng.index(2 ** 31) })
+    rocks.push({ id: String(rocks.length), position, radiusM, seed: rng.index(2 ** 31) })
     return true
   }
   const { spacingM, smallestRockM, largestRockM, boulders, smallestBoulderM } = settings
@@ -71,15 +116,23 @@ function randomSize(smallestM: number, largestM: number, steepness: number, rng:
 }
 
 /** The first rock found that blocks the straight line between two points, or null if they can see each other. */
-export function blockingRock(rocks: readonly Rock[], from: Vec3, to: Vec3, ignore?: Rock): Rock | null {
+export function blockingRock(rocks: Rocks, from: Vec3, to: Vec3, ignore?: Rock): Rock | null {
   const path = sub(to, from)
   const pathLengthSquared = dot(path, path)
   if (pathLengthSquared === 0) return null
-  for (const rock of rocks) {
+  for (const rock of rocksAlong(rocks, from, to)) {
     if (rock === ignore) continue
-    const along = Math.max(0, Math.min(1, dot(sub(rock.position, from), path) / pathLengthSquared))
-    const closest = addScaled(from, path, along)
-    if (isInsideRock(rock, closest)) return rock
+    // Written out in full, because a radar asks this for every rock around it, and nearly all of them are far from the line.
+    const x = rock.position.x - from.x
+    const y = rock.position.y - from.y
+    const z = rock.position.z - from.z
+    const along = Math.max(0, Math.min(1, (x * path.x + y * path.y + z * path.z) / pathLengthSquared))
+    const offX = x - path.x * along
+    const offY = y - path.y * along
+    const offZ = z - path.z * along
+    const reachM = rock.radiusM * LARGEST_SURFACE
+    if (offX * offX + offY * offY + offZ * offZ > reachM * reachM) continue
+    if (isInsideRock(rock, addScaled(from, path, along))) return rock
   }
   return null
 }
@@ -92,12 +145,12 @@ export function isInsideRock(rock: Rock, point: Vec3): boolean {
   return d < surfaceRadius(rock, scale(fromCentre, 1 / d))
 }
 
-/** Seconds until something moving in a straight line hits a rock, or null if it won't. */
-export function secondsToImpact(rocks: Iterable<Rock>, position: Vec3, velocity: Vec3): number | null {
+/** Seconds until something moving in a straight line hits a rock, or null if it won't within the time given. */
+export function secondsToImpact(rocks: Rocks, position: Vec3, velocity: Vec3, withinS = 600): number | null {
   const speedSquared = dot(velocity, velocity)
   if (speedSquared < 1) return null
   let soonest: number | null = null
-  for (const rock of rocks) {
+  for (const rock of rocksAlong(rocks, position, addScaled(position, velocity, withinS))) {
     const toRock = sub(rock.position, position)
     const closestAt = dot(toRock, velocity) / speedSquared
     if (closestAt <= 0) continue
@@ -107,13 +160,39 @@ export function secondsToImpact(rocks: Iterable<Rock>, position: Vec3, velocity:
     const surface = surfaceRadius(rock, scale(toRock, -1 / Math.sqrt(dot(toRock, toRock))))
     const inside = Math.sqrt(Math.max(0, surface ** 2 - miss ** 2) / speedSquared)
     const seconds = Math.max(0, closestAt - inside)
-    if (soonest === null || seconds < soonest) soonest = seconds
+    if (seconds <= withinS && (soonest === null || seconds < soonest)) soonest = seconds
   }
   return soonest
 }
 
 /** Distance from the rock's centre to its surface in one direction. */
 export const surfaceRadius = (rock: Rock, direction: Vec3): number => rock.radiusM * surfaceFactor(rock.seed, direction)
+
+/**
+ * How far a rock reaches in one direction. A flat sheet across that direction, this far from the middle, would lie on top of
+ * the highest lump on that side. A straight line that stays above the sheet can't touch the rock.
+ */
+export function reachTowards(rock: Obstacle, direction: Vec3): number {
+  if (rock.isBall) return rock.radiusM * LARGEST_SURFACE
+  const right = perpendicular(direction)
+  const up = cross(right, direction)
+  let best = { x: 0, y: 0, height: surfaceFactor(rock.seed, direction) }
+  /** Looks at the lump that is this far off to the right and up, as angles. */
+  const look = (x: number, y: number) => {
+    const angle = Math.hypot(x, y)
+    const aside = angle > 0 ? Math.sin(angle) / angle : 0
+    const way = addScaled(addScaled(scale(direction, Math.cos(angle)), right, x * aside), up, y * aside)
+    const height = surfaceFactor(rock.seed, way) * Math.cos(angle)
+    if (height > best.height) best = { x, y, height }
+  }
+  const lookAround = (x: number, y: number, angle: number) => {
+    for (let i = 0; i < 8; i++) look(x + angle * Math.cos((i * Math.PI) / 4), y + angle * Math.sin((i * Math.PI) / 4))
+  }
+  for (const degrees of [10, 20, 30, 40, 50]) lookAround(0, 0, (degrees * Math.PI) / 180)
+  // Then closer and closer to the top of the highest one.
+  for (const degrees of [6, 3, 1.5]) lookAround(best.x, best.y, (degrees * Math.PI) / 180)
+  return rock.radiusM * best.height
+}
 
 interface RockShape {
   turn: Quat

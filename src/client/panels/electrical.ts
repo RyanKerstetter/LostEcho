@@ -1,4 +1,4 @@
-import { hasSwitch } from '../../sim/components/kinds.ts'
+import { type Component, hasSwitch } from '../../sim/components/kinds.ts'
 import { componentsOf, findComponent, type Ship } from '../../sim/ship.ts'
 import type { Game } from '../game.ts'
 import type { ColorName } from '../ui/colors.ts'
@@ -74,11 +74,8 @@ export function createElectricalPanel(game: Game): Panel {
       for (const { slot, watts, temperature, status, power } of rows) {
         const component = findComponent(ship, slot)!
         const [text, color] = statusOf(component)
-        setText(
-          watts,
-          component.kind === 'reactor' ? `+${heatText(component.state.outputW)}` : heatText(component.powerUsedW),
-        )
-        setColor(watts, component.kind === 'reactor' ? 'green' : 'white')
+        setText(watts, isSource(component) ? `+${heatText(component.state.outputW)}` : heatText(component.powerUsedW))
+        setColor(watts, isSource(component) ? 'green' : 'white')
         setText(temperature, `${Math.round(component.temperatureK)} K`)
         setColor(temperature, component.integrity > 0 ? heatColor(component) : 'grey')
         setText(status, text)
@@ -94,10 +91,14 @@ export function createElectricalPanel(game: Game): Panel {
   }
 }
 
-/** The reactor's output and most it can give, and how full the battery is and what flows into it, in watts. */
+const isSource = (component: Component): component is Component<'reactor'> | Component<'solarPanel'> =>
+  component.kind === 'reactor' || component.kind === 'solarPanel'
+
+/** What reactors and solar panels give and the most they can, and how full the battery is and what flows into it, in watts. */
 function supplyOf(ship: Ship) {
-  const { usedW, availableW, batteryJ, batteryMaxJ } = ship.power
-  const outputW = componentsOf(ship, 'reactor').reduce((sum, { state }) => sum + state.outputW, 0)
+  const { usedW, availableW, batteryJ, batteryMaxJ, cableW } = ship.power
+  const sources = [...componentsOf(ship, 'reactor'), ...componentsOf(ship, 'solarPanel')]
+  const outputW = sources.reduce((sum, { state }) => sum + state.outputW, 0)
   const batteryMaxW = componentsOf(ship, 'battery').reduce(
     (sum, { integrity, enabled, spec, state }) =>
       sum + (integrity > 0 && enabled && state.chargeJ > 0 ? spec.maxFlowW : 0),
@@ -105,8 +106,8 @@ function supplyOf(ship: Ship) {
   )
   return {
     outputW,
-    maxW: Math.max(outputW, availableW - batteryMaxW),
+    maxW: Math.max(outputW, availableW - batteryMaxW - Math.max(0, cableW)),
     share: batteryMaxJ > 0 ? batteryJ / batteryMaxJ : 0,
-    flowW: outputW - usedW,
+    flowW: outputW + cableW - usedW,
   }
 }

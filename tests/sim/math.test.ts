@@ -2,12 +2,16 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   between,
+  FORWARD,
   fromAxisAngle,
   headingOf,
   IDENTITY,
+  lookAlong,
   multiply,
+  RIGHT,
   rotate,
   toRotationVector,
+  UP,
 } from '../../src/sim/math/quat.ts'
 import { createRng } from '../../src/sim/math/rng.ts'
 import { type Vec3, vec3 } from '../../src/sim/math/vec3.ts'
@@ -59,6 +63,24 @@ describe('headings', () => {
     near(headingOf(vec3(0, 0, 1)).headingDeg, 180)
     near(headingOf(vec3(-1, 0, 0)).headingDeg, 270)
     near(headingOf(vec3(0, 1, -1)).elevationDeg, 45)
+  })
+})
+
+describe('looking along a direction', () => {
+  it('points the nose that way and keeps the top up', () => {
+    for (const [x, y, z] of [
+      [0, 0, -1],
+      [0, 0, 1],
+      [1, 0, 0],
+      [-3, 2, 5],
+      [0.1, -4, -0.2],
+    ]) {
+      const length = Math.hypot(x, y, z)
+      const orientation = lookAlong(vec3(x, y, z))
+      nearVec(rotate(orientation, FORWARD), vec3(x / length, y / length, z / length))
+      assert.ok(rotate(orientation, UP).y >= 0, 'it is upside down')
+      near(rotate(orientation, RIGHT).y, 0)
+    }
   })
 })
 

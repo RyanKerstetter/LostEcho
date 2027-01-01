@@ -1,8 +1,10 @@
 import type * as THREE from 'three'
 import { FORWARD, headingOf, type Quat, rotate, unrotate } from '../../sim/math/quat.ts'
-import { dot, length, normalize, scale, sub, type Vec3, vec3 } from '../../sim/math/vec3.ts'
-import { componentsOf } from '../../sim/ship.ts'
+import { length, normalize, scale, sub, type Vec3, vec3 } from '../../sim/math/vec3.ts'
+import { componentsOf, isStation } from '../../sim/ship.ts'
+import { rockName } from '../../sim/belt.ts'
 import type { Game } from '../game.ts'
+import { minedRock } from '../mining.ts'
 import type { Pose } from '../motion.ts'
 import type { Target } from '../targeting.ts'
 import { COLORS, fade } from '../ui/colors.ts'
@@ -20,14 +22,14 @@ interface HudState {
   camera: THREE.PerspectiveCamera
   /** On a small screen only what is needed to fly and fight is drawn. */
   small: boolean
+  /** How much of the bottom of the view the messages take up. */
+  messagesPx?: number
 }
-
-const SHIP_LENGTH_M = 28
 
 /** Everything drawn on top of the view outside: where the ship is pointing and going, and where things are. */
 export function drawHud(drawing: Drawing, state: HudState): void {
   const { ctx, width, height, textSize } = drawing
-  const { game, pose, commanded, camera, target, small } = state
+  const { game, pose, commanded, camera, target, small, messagesPx = 0 } = state
   const project = createProjector(camera, width, height)
   /** Where a place is on the view, given how far it is from the ship. The camera is some way behind the ship. */
   const locate: Project = (offset) => project(sub(offset, camera.position))
@@ -43,6 +45,7 @@ export function drawHud(drawing: Drawing, state: HudState): void {
   ctx.lineWidth = 1
   drawContacts(drawing, state, project, locate)
 
+  drawRocks(drawing, state, locate)
   for (const ship of game.ships) {
     if (ship.id === game.piloted.id) continue
     const offset = sub(game.poseOf(ship).position, pose.position)
@@ -50,7 +53,8 @@ export function drawHud(drawing: Drawing, state: HudState): void {
     if (!point) continue
     ctx.strokeStyle = ctx.fillStyle = ship.destroyed ? COLORS.grey : COLORS.green
     ctx.strokeRect(Math.round(point.x) - 4.5, Math.round(point.y) - 4.5, 9, 9)
-    labelBeside(drawing, `${ship.number}  ${distanceText(length(offset))}`, point, 10)
+    const name = isStation(ship) ? ship.design.label : ship.number
+    labelBeside(drawing, `${name}  ${distanceText(length(offset))}`, point, 10)
   }
 
   const speed = length(pose.velocity)
@@ -75,15 +79,14 @@ export function drawHud(drawing: Drawing, state: HudState): void {
     }
   }
 
-  const wanted = rotate(commanded, FORWARD)
-  if (dot(nose, wanted) < Math.cos(0.012)) {
-    const point = project(wanted)
-    if (point) {
-      ctx.strokeStyle = COLORS.purple
-      ctx.lineWidth = 1.5
-      cross(ctx, point.x, point.y, 5, 14)
-    }
-  }
+  // It is always there, also under the nose, so that there is never any doubt about where the ship is going to point.
+  const wanted = keepInView(drawing, inCamera(camera, rotate(commanded, FORWARD)), focalLength(camera, height), {
+    small,
+    messagesPx,
+  })
+  ctx.strokeStyle = COLORS.purple
+  ctx.lineWidth = 1.5
+  cross(ctx, wanted.x, wanted.y, 5, CROSS_PX)
   if (nosePoint) {
     ctx.strokeStyle = COLORS.green
     ctx.lineWidth = 2
@@ -146,6 +149,29 @@ export function createProjector(camera: THREE.PerspectiveCamera, width: number, 
       ? point
       : null
   }
+}
+
+/** How far the arms of the crosshair reach. */
+const CROSS_PX = 14
+
+/**
+ * Where a direction is on the view, or if it is out of view, the place at the edge where it would come in. That is as near to the
+ * edge as the instruments there leave room for.
+ */
+function keepInView(
+  { width, height, textSize }: Drawing,
+  local: Vec3,
+  focal: number,
+  { small, messagesPx }: { small: boolean; messagesPx: number },
+): Point {
+  const sides = width / 2 - SCALE_LETTERS * textSize * 0.6 - CROSS_PX
+  const below = Math.max(CROSS_PX, height / 2 - 2 * CROSS_PX - messagesPx)
+  // The compass is along the top.
+  const above = height / 2 - (small ? 2 * CROSS_PX : textSize * 8.5 + CROSS_PX)
+  const [x, y] = Math.hypot(local.x, local.y) > 1e-6 ? [local.x, -local.y] : [0, local.z > 0 ? 1 : 0]
+  const toEdge = Math.min(sides / Math.abs(x), (y > 0 ? below : above) / Math.abs(y))
+  const reach = local.z < 0 ? Math.min(toEdge, focal / -local.z) : toEdge
+  return { x: width / 2 + (x && x * reach), y: height / 2 + (y && y * reach) }
 }
 
 /** The size on the view of an angle of one radian, close to its middle. */
@@ -211,12 +237,13 @@ function drawContacts(
   for (const contact of game.contacts.values()) {
     if (contact.id === target?.contact.id) continue
     const picked = contact.id === game.selectedContact
-    if (contact.guess !== 'ship' && !picked) continue
+    if (contact.guess !== 'ship' && !contact.station && !picked) continue
     const color = contact.wrecked ? COLORS.grey : SIGNAL_COLOR[contact.signal]
     ctx.strokeStyle = ctx.fillStyle = color
     if (contact.fix) {
       const seen = game.seen.get(contact.id)
-      const place = seen ? game.poseOf(seen).position : contact.lost ? contact.seenAt : contact.fix.position
+      const known = game.motionOf(contact)?.position
+      const place = seen ? game.poseOf(seen).position : contact.lost ? contact.seenAt : known
       const age = now - contact.fix.time
       const offset = sub(place ?? contact.fix.position, pose.position)
       const point = locate(offset)
@@ -246,9 +273,29 @@ function drawContacts(
   }
 }
 
+/** The rock that was picked, and the one that the lasers are locked on. The others can only be seen as they are. */
+function drawRocks(drawing: Drawing, { game, pose, camera }: HudState, locate: Project): void {
+  const { ctx, height } = drawing
+  const mined = minedRock(game)
+  const picked = game.selectedRock === null ? undefined : game.rocks.get(game.selectedRock)
+  for (const rock of new Set([mined, picked])) {
+    if (!rock || game.mode === 'battle') continue
+    const offset = sub(rock.position, pose.position)
+    const point = locate(offset)
+    if (!point) continue
+    const away = length(offset)
+    const half = Math.max(8, Math.min(height * 0.4, (rock.radiusM / away) * focalLength(camera, height) * 1.25))
+    ctx.strokeStyle = ctx.fillStyle = rock === mined ? COLORS.green : COLORS.blue
+    ctx.lineWidth = 1.5
+    brackets(ctx, point.x, point.y, half, false)
+    ctx.lineWidth = 1
+    labelBeside(drawing, `${rockName(rock.id)}  ${distanceText(away)}`, point, half + 7)
+  }
+}
+
 /**
- * The target, and the gunsight. With a lock, a circle around the nose shows how far the autocannons can swing, and a mark ahead
- * of the target shows where they have to point. They fire by themselves once the mark is inside the circle.
+ * The target, and the gunsight. With a lock, a mark ahead of the target shows where the guns have to point. If they are fixed to
+ * the ship, a circle around the nose shows how far they can swing, and they fire once the mark is inside it.
  */
 function drawTarget(
   drawing: Drawing,
@@ -259,7 +306,7 @@ function drawTarget(
   nose: Point | null,
 ): void {
   const { ctx, height, textSize } = drawing
-  const { contact, motion, direction, rangeM, lock, aim, offRad, hitChance } = target
+  const { contact, motion, direction, rangeM, lock, aim, turnRad, hitChance } = target
   const name = nameOf(contact)
   const locked = lock === 'locked'
   const place = motion ? locate(sub(motion.position, pose.position)) : direction && project(direction)
@@ -267,20 +314,27 @@ function drawTarget(
   ctx.strokeStyle = ctx.fillStyle = contact.wrecked ? COLORS.grey : COLORS.white
   if (place) {
     // Around the ship itself, once it is near enough to look like one.
-    const half = Math.max(12, rangeM === null ? 0 : ((SHIP_LENGTH_M * 0.65) / rangeM) * focalLength(camera, height))
+    const radiusM = game.seen.get(contact.id)?.design.radiusM ?? 0
+    const half = Math.max(12, rangeM === null ? 0 : ((radiusM * 1.2) / rangeM) * focalLength(camera, height))
     brackets(ctx, place.x, place.y, half, locked)
     labelBeside(drawing, rangeM === null ? name : `${name}  ${distanceText(rangeM)}`, place, half + 7, -5)
   } else if (direction) {
     drawPointer(drawing, inCamera(camera, direction), name)
   }
 
-  const gun = componentsOf(game.piloted, 'autocannon').find((candidate) => candidate.integrity > 0)
-  if (!gun || !aim || offRad === null) return
-  const ready = offRad <= gun.spec.swingRad
-  if (nose) {
+  if (!aim) return
+  const ready = turnRad === 0
+  const guns = [...componentsOf(game.piloted, 'autocannon'), ...componentsOf(game.piloted, 'railgun')]
+  const fixed = guns.find(
+    ({ kind, integrity, spec }) =>
+      kind === target.weapon && integrity > 0 && (kind === 'railgun' || spec.faces === 'forward'),
+  )
+  // A railgun doesn't have to be on the nose.
+  const middle = fixed?.kind === 'railgun' ? project(rotate(pose.orientation, fixed.facing)) : nose
+  if (middle && fixed) {
     ctx.strokeStyle = fade(COLORS.green, ready ? 1 : 0.6)
     ctx.beginPath()
-    ctx.arc(nose.x, nose.y, gun.spec.swingRad * focalLength(camera, height), 0, 2 * Math.PI)
+    ctx.arc(middle.x, middle.y, fixed.spec.swingRad * focalLength(camera, height), 0, 2 * Math.PI)
     ctx.stroke()
   }
   const mark = project(aim.direction)

@@ -5,8 +5,11 @@ import { drawHud } from '../../src/client/flight/hud.ts'
 import { drawMap } from '../../src/client/radar/drawMap.ts'
 import { createMapView } from '../../src/client/radar/mapView.ts'
 import { findTarget } from '../../src/client/targeting.ts'
+import { COLORS } from '../../src/client/ui/colors.ts'
+import { withRoom } from '../../src/client/ui/labels.ts'
 import { add, vec3 } from '../../src/sim/math/vec3.ts'
 import { createShip } from '../../src/sim/ship.ts'
+import { BRAWLER } from '../../src/sim/ships/brawler.ts'
 import { recordDrawing } from './drawing.ts'
 import { startMatch } from './match.ts'
 
@@ -15,7 +18,7 @@ function startAgainstThree() {
   const match = startMatch(12_000)
   for (const number of [2, 3]) {
     const position = add(match.theirs.position, vec3(60 * number, 0, 0))
-    match.world.ships.push(createShip({ id: 90 + number, team: 1, number, design: 'brawler', position }))
+    match.world.ships.push(createShip({ id: 90 + number, team: 1, number, design: BRAWLER, position }))
   }
   // Something that stands still could be a rock, and has no name.
   for (const ship of match.world.ships) if (ship.team === 1) ship.velocity = vec3(0, 0, 150)
@@ -40,7 +43,7 @@ function drawFlight({ game }: ReturnType<typeof startMatch>) {
 function drawRadar({ game }: ReturnType<typeof startMatch>) {
   const record = recordDrawing(475, 370)
   const view = { ...createMapView(), width: 475, height: 370, metresPerPixel: 100 }
-  const layers = { echo: true, radio: true, infrared: true, rocks: true }
+  const layers = { echo: true, radio: true, infrared: true, rocks: true, leastM: 0 }
   return { ...record, spots: drawMap(record.drawing, view, game, layers, findTarget(game)) }
 }
 
@@ -121,6 +124,82 @@ describe('the names of signals', () => {
       const { id } = [...match.game.contacts.values()].find(({ name }) => name === text)!
       const spot = spots.find(({ contactId }) => contactId === id)
       assert.ok(spot && Math.abs(spot.y - y) < 1, `${text} is written at ${y} and clicked at ${spot?.y}`)
+    }
+  })
+})
+
+describe('names that stay where they are', () => {
+  const name = (text: string, x: number, y: number, width = 40) => ({ text, x, y, width })
+
+  it('are left out if another one is there already', () => {
+    const names = [name('REACTOR', 100, 50), name('GYROS', 120, 55), name('TANK', 100, 64), name('RADAR', 145, 50)]
+    assert.deepEqual(
+      withRoom(names, 12).map(({ text }) => text),
+      ['REACTOR', 'TANK', 'RADAR'],
+    )
+  })
+
+  it('come first if they are first', () => {
+    const names = [name('GYROS', 120, 55), name('REACTOR', 100, 50)]
+    assert.deepEqual(
+      withRoom(names, 12).map(({ text }) => text),
+      ['GYROS'],
+    )
+  })
+})
+
+describe('the crosshair that shows where the ship was told to point', () => {
+  const [WIDTH, HEIGHT] = [900, 600]
+  /** Where it is drawn after a turn by some degrees to the left, and up. */
+  const crosshair = (left: number, up: number, messagesPx = 0) => {
+    const { game } = startMatch(12_000)
+    const pose = { ...game.poseOf(game.piloted), orientation: { x: 0, y: 0, z: 0, w: 1 } }
+    const turn = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler((up * Math.PI) / 180, (left * Math.PI) / 180, 0, 'YXZ'),
+    )
+    const camera = new THREE.PerspectiveCamera(50, WIDTH / HEIGHT)
+    const record = recordDrawing(WIDTH, HEIGHT)
+    const { x, y, z, w } = turn
+    drawHud(record.drawing, { game, pose, commanded: { x, y, z, w }, target: null, camera, small: false, messagesPx })
+    const all = record.crosses(COLORS.purple)
+    assert.equal(all.length, 1, `${left} degrees to the left and ${up} up`)
+    return all[0]
+  }
+
+  it('is on the nose when the ship points there already', () => {
+    const { x, y } = crosshair(0, 0)
+    assert.ok(Math.hypot(x - WIDTH / 2, y - HEIGHT / 2) < 1, `${x}, ${y}`)
+  })
+
+  it('is at the edge of the view on the side to turn to when it is out of view', () => {
+    const near = 90
+    const [left, right, above, below] = [crosshair(70, 0), crosshair(-70, 0), crosshair(0, 60), crosshair(0, -60)]
+    assert.ok(left.x > 0 && left.x < near && Math.abs(left.y - HEIGHT / 2) < 1, `${left.x}, ${left.y}`)
+    assert.ok(right.x < WIDTH && right.x > WIDTH - near && Math.abs(right.y - HEIGHT / 2) < 1)
+    assert.ok(above.y > 0 && above.y < 1.5 * near && Math.abs(above.x - WIDTH / 2) < 1, `${above.x}, ${above.y}`)
+    assert.ok(below.y < HEIGHT && below.y > HEIGHT - near && Math.abs(below.x - WIDTH / 2) < 1)
+  })
+
+  it('is on the view wherever the ship is told to point, also straight behind', () => {
+    for (let left = -180; left <= 180; left += 15) {
+      for (let up = -90; up <= 90; up += 15) {
+        const { x, y } = crosshair(left, up)
+        assert.ok(x > 10 && x < WIDTH - 10 && y > 10 && y < HEIGHT - 10, `${left}, ${up}: ${x}, ${y}`)
+      }
+    }
+  })
+
+  it('stays above the messages at the bottom', () => {
+    const { y } = crosshair(20, -60, 120)
+    assert.ok(y + 14 <= HEIGHT - 120, `at ${y}`)
+  })
+
+  it('never jumps where it leaves the view', () => {
+    let before = crosshair(0, 5)
+    for (let left = 0.5; left <= 175; left += 0.5) {
+      const now = crosshair(left, 5)
+      assert.ok(Math.hypot(now.x - before.x, now.y - before.y) < 40, `at ${left} degrees`)
+      before = now
     }
   })
 })

@@ -1,22 +1,28 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { createCommander } from '../../src/sim/ai/commander.ts'
 import type { Rock } from '../../src/sim/belt.ts'
 import { moveOn, type Motion } from '../../src/sim/math/motion.ts'
 import { FORWARD, rotate } from '../../src/sim/math/quat.ts'
 import { applyCommand } from '../../src/sim/commands.ts'
+import { forGuns } from '../../src/sim/components/kinds.ts'
 import { createRng } from '../../src/sim/math/rng.ts'
-import { distance, dot, length, normalize, scale, sub, type Vec3, vec3 } from '../../src/sim/math/vec3.ts'
+import { addScaled, distance, dot, length, normalize, scale, sub, type Vec3, vec3 } from '../../src/sim/math/vec3.ts'
 import { componentsOf, createShip, type Ship } from '../../src/sim/ship.ts'
+import { BRAWLER } from '../../src/sim/ships/brawler.ts'
 import { stepShip } from '../../src/sim/stepShip.ts'
 import { createWorld } from '../../src/sim/world.ts'
 import { planIntercept } from '../../src/sim/systems/intercept.ts'
 import { runNavigation } from '../../src/sim/systems/navigation.ts'
-import { closestTo } from '../../src/sim/systems/steering.ts'
+import { metresToRock } from '../../src/sim/systems/mining.ts'
+import { besideRock, closestTo } from '../../src/sim/systems/steering.ts'
+import { deltaVLeft } from '../../src/sim/systems/thrusters.ts'
+import { solutionForRock } from '../../src/sim/computer/solution.ts'
 import type { TargetView } from '../../src/sim/computer/target.ts'
-import { DT, designate, duel, engage, patchUp, run } from './battlefield.ts'
+import { DT, designate, duel, engage, patchUp, rocksOf, run, tracks } from './battlefield.ts'
 
 const newShip = (velocity: Vec3 = vec3(0, 0, 0)) => {
-  const ship = createShip({ id: 1, team: 0, number: 1, design: 'brawler', position: vec3(0, 0, 0) })
+  const ship = createShip({ id: 1, team: 0, number: 1, design: BRAWLER, position: vec3(0, 0, 0) })
   ship.velocity = velocity
   return ship
 }
@@ -37,8 +43,9 @@ const nose = (ship: Ship) => rotate(ship.orientation, FORWARD)
 const view = (ship: Ship, motion: Motion | null, more: Partial<TargetView> = {}): TargetView => ({
   direction: motion ? normalize(sub(motion.position, ship.position)) : vec3(0, 0, -1),
   motion,
-  locked: motion !== null,
-  lock: null,
+  solution: motion && { ...solutionForRock(motion, 0), ...motion },
+  guesses: motion ? [{ share: 1, estimate: { ...solutionForRock(motion, 0), ...motion } }] : [],
+  changesPerS: 0,
   crossSectionM2: 10,
   wrecked: false,
   ...more,
@@ -102,14 +109,20 @@ describe('pointing at the target', () => {
 
 describe('an intercept', () => {
   /** Chases something that moves with a steady acceleration, knowing exactly how it moves. */
-  const chase = (ship: Ship, start: Motion, seconds: number, rocks: Rock[] = [], each?: (them: Motion) => void) => {
+  const chase = (
+    ship: Ship,
+    start: Motion,
+    seconds: number,
+    rocks: Rock[] = [],
+    each?: (them: Motion, time: number) => void,
+  ) => {
     let them = start
     ship.nav.autopilot = 'intercept'
     for (let i = 0; i < seconds * 20; i++) {
       them = moveOn(them, 0.05)
-      runNavigation(ship, rocks, view(ship, them))
+      runNavigation(ship, rocks, view(ship, them), i * 0.05)
       stepShip(ship, 0.05, rng)
-      each?.(them)
+      each?.(them, i * 0.05)
     }
     return them
   }
@@ -170,7 +183,7 @@ describe('an intercept', () => {
   it('goes round a rock on the way', () => {
     const ship = newShip()
     const start: Motion = { position: vec3(0, 0, -45_000), velocity: vec3(100, 0, 0), acceleration: vec3(0, 0, 0) }
-    const rock: Rock = { id: 1, position: vec3(3000, 200, -22_000), radiusM: 2000, seed: 3 }
+    const rock: Rock = { id: '1', position: vec3(3000, 200, -22_000), radiusM: 2000, seed: 3 }
     let closest = Infinity
     const them = chase(ship, start, 200, [rock], () => {
       closest = Math.min(closest, distance(ship.position, rock.position))
@@ -231,6 +244,40 @@ describe('an intercept', () => {
     }
   })
 
+  it('faces a target that aims at it instead of braking with its tail to it, until the danger is over', () => {
+    /** Where the nose is after a while: 1 if it points at the target, and -1 if the tail does. */
+    const facing = (distanceM: number, speedMps: number, warnedUntilS: number, seconds = 14) => {
+      const ship = newShip(vec3(0, 0, -speedMps))
+      const parked = { position: vec3(0, 0, -distanceM), velocity: vec3(0, 0, 0), acceleration: vec3(0, 0, 0) }
+      const them = chase(ship, parked, seconds, [], (_, time) => {
+        if (time < warnedUntilS) ship.lockWarningS = time
+      })
+      return dot(nose(ship), normalize(sub(them.position, ship.position)))
+    }
+    assert.ok(facing(4500, 200, 0) < -0.99, 'it brakes while nobody minds')
+    assert.ok(facing(4500, 200, 14) > 0.99, 'it shoots back')
+    assert.ok(facing(4500, 100, 1) > 0.99, 'it does not trust the first quiet moment')
+    assert.ok(facing(4500, 100, 1, 28) < 0, 'it brakes again when nobody has aimed at it for some time')
+    assert.ok(facing(7000, 200, 14) > 0.99, 'it does not turn round just before it gets there')
+    assert.ok(facing(12_000, 600, 14) < -0.99, 'at such a speed it would only rush past')
+  })
+
+  it('goes on braking when it has nothing to shoot back with', () => {
+    const disarm: Record<string, (ship: Ship) => void> = {
+      'no rounds': (ship) => componentsOf(ship, 'cargo').forEach(({ state }) => (state.items = [])),
+      'guns off': (ship) => (ship.weaponsFree.autocannon = false),
+      'guns lost': (ship) => componentsOf(ship, 'autocannon').forEach((gun) => (gun.integrity = 0)),
+    }
+    for (const [why, take] of Object.entries(disarm)) {
+      const ship = newShip(vec3(0, 0, -200))
+      take(ship)
+      const parked = { position: vec3(0, 0, -4500), velocity: vec3(0, 0, 0), acceleration: vec3(0, 0, 0) }
+      const them = chase(ship, parked, 90, [], (_, time) => (ship.lockWarningS = time))
+      assert.ok(length(ship.velocity) < 5, `${why}: ${length(ship.velocity)} m/s`)
+      assert.ok(distance(ship.position, them.position) > 1000, why)
+    }
+  })
+
   it('ends when the target is gone, or dead', () => {
     for (const mode of ['intercept', 'flyby'] as const) {
       const ship = newShip()
@@ -283,22 +330,89 @@ describe('a flyby', () => {
       assert.ok(offNose < 0.01, `${Math.acos(1 - offNose)} rad off`)
     }
   })
+
+  it('does not turn its tail to a target that it is about to reach, only to get its speed exactly right', () => {
+    for (const comesAtMps of [0, 60, 120]) {
+      const ship = newShip()
+      ship.nav.autopilot = 'flyby'
+      let them: Motion = { position: vec3(0, 0, -30_000), velocity: vec3(0, 0, 0), acceleration: vec3(0, 0, 0) }
+      let furthest = 0
+      let closing = 0
+      while (them.position.z < ship.position.z - 3000) {
+        // It starts to come nearer when it is no longer far away.
+        if (distance(ship.position, them.position) < 20_000) them = { ...them, velocity: vec3(0, 0, comesAtMps) }
+        them = moveOn(them, DT)
+        runNavigation(ship, [], view(ship, them))
+        stepShip(ship, DT, rng)
+        const towards = normalize(sub(them.position, ship.position))
+        closing = dot(sub(ship.velocity, them.velocity), towards)
+        if (distance(ship.position, them.position) < 16_000)
+          furthest = Math.max(furthest, Math.acos(Math.min(1, dot(nose(ship), towards))))
+      }
+      assert.ok(furthest < 0.9, `${comesAtMps} m/s: its nose was up to ${furthest} rad off`)
+      assert.ok(closing > 250 && closing < 460, `it came in at ${closing} m/s`)
+    }
+  })
+
+  it('keeps its guns on the target for as long as they can hit it, also when that burns now and then', () => {
+    for (const seed of [1, 2, 3]) {
+      const { world, me, them } = duel(15_000, { seed, sideOn: true })
+      them.safe = true
+      them.velocity = vec3(60, 0, 30)
+      applyCommand(world, 0, { type: 'radar', shipId: me.id, on: true })
+      run(world, 3)
+      const located = tracks(world.pictures[0]).find(({ fix }) => fix && distance(fix.position, them.position) < 500)
+      assert.ok(applyCommand(world, 0, { type: 'target', shipId: me.id, contactId: located!.id }))
+      assert.ok(applyCommand(world, 0, { type: 'autopilot', shipId: me.id, mode: 'flyby' }))
+      const [gun] = componentsOf(me, 'autocannon')
+      let [canHit, isAimed] = [0, 0]
+      for (let second = 0; second < 90; second += 0.1) {
+        const isBurning = second % 40 < 20
+        if (Math.abs((second % 20) - 0.05) < 0.05)
+          applyCommand(world, 1, { type: 'allThrusters', shipId: them.id, on: isBurning })
+        run(world, 0.1)
+        if (gun.state.hitChance < 0.1) continue
+        canHit++
+        if (gun.state.onTarget) isAimed++
+      }
+      assert.ok(canHit > 300, `seed ${seed}: the guns could hit it for ${canHit / 10} s`)
+      assert.ok(isAimed / canHit > 0.7, `seed ${seed}: aimed for ${isAimed / 10} of ${canHit / 10} s`)
+    }
+  })
 })
 
 describe('the autopilot in a fight', () => {
   it('lets the guns fire and turns on the lock radar by itself, once it is near enough', () => {
     for (const mode of ['intercept', 'flyby'] as const) {
       const { world, me, them } = duel(25_000)
-      world.ships.push(createShip({ id: 3, team: 1, number: 2, design: 'brawler', position: vec3(0, 0, 60_000) }))
+      world.ships.push(createShip({ id: 3, team: 1, number: 2, design: BRAWLER, position: vec3(0, 0, 60_000) }))
       designate(world, me, them)
       assert.ok(applyCommand(world, 0, { type: 'autopilot', shipId: me.id, mode }))
-      assert.deepEqual(me.weaponsFree, { autocannon: true, ciws: true })
+      assert.deepEqual(me.weaponsFree, forGuns(true))
       run(world, 5)
       assert.equal(componentsOf(me, 'lockRadar')[0].state.on, false, 'it would give the ship away for nothing')
       run(world, 150)
       assert.ok(them.destroyed, `${mode}: the target is still there`)
       assert.equal(me.destroyed, false)
     }
+  })
+
+  it('gets its autocannons to bear on a ship that attacks it, and wins some of those fights', () => {
+    let [fired, won] = [0, 0]
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const { world, me, them } = duel(8000, { seed })
+      applyCommand(world, 0, { type: 'radar', shipId: me.id, on: true })
+      run(world, 3)
+      const located = tracks(world.pictures[0]).find(({ fix }) => fix && distance(fix.position, them.position) < 500)
+      assert.ok(applyCommand(world, 0, { type: 'target', shipId: me.id, contactId: located!.id }))
+      world.commanders.push(createCommander(1))
+      assert.ok(applyCommand(world, 0, { type: 'autopilot', shipId: me.id, mode: 'intercept' }))
+      while (!me.destroyed && !them.destroyed && world.time < 150) run(world, 1)
+      if (componentsOf(me, 'autocannon').some((gun) => gun.state.fired > 0)) fired++
+      if (them.destroyed) won++
+    }
+    assert.ok(fired >= 5, `it only fired in ${fired} of 6 fights`)
+    assert.ok(won >= 3, `it only won ${won} of 6 fights`)
   })
 
   it('leaves the lock radar and the guns alone after the player has switched them off', () => {
@@ -414,7 +528,7 @@ describe('the autopilot', () => {
   })
 
   it('goes round a rock that is in the way', () => {
-    const rock: Rock = { id: 1, position: vec3(100, 0, -30_000), radiusM: 2000, seed: 3 }
+    const rock: Rock = { id: '1', position: vec3(100, 0, -30_000), radiusM: 2000, seed: 3 }
     const ship = newShip()
     ship.nav.waypoint = vec3(0, 0, -60_000)
     ship.nav.autopilot = 'go'
@@ -426,7 +540,7 @@ describe('the autopilot', () => {
 
   it('reaches a hiding place right behind a rock without touching the rock, and can leave it again', () => {
     for (const radiusM of [100, 600, 2000]) {
-      const rock: Rock = { id: 1, position: vec3(0, 0, -15_000), radiusM, seed: 3 }
+      const rock: Rock = { id: '1', position: vec3(0, 0, -15_000), radiusM, seed: 3 }
       const ship = newShip()
       const behind = vec3(0, 0, -15_000 - closestTo(rock) - 5)
       for (const waypoint of [behind, vec3(0, 0, 0)]) {
@@ -439,6 +553,32 @@ describe('the autopilot', () => {
         assert.ok(seconds < 200, `took ${seconds} s`)
       }
     }
+  })
+
+  it('gets near enough to a rock of any size to mine it, on every side of it, without touching it', () => {
+    const wrong: string[] = []
+    const places = createRng(9)
+    for (const radiusM of [30, 300, 900, 2000]) {
+      for (let seed = 1; seed <= 4; seed++) {
+        const rock: Rock = { id: '1', position: vec3(0, 0, -15_000), radiusM, seed }
+        const ship = newShip()
+        for (let trip = 0; trip < 2; trip++) {
+          const from = addScaled(rock.position, { ...places.direction(), y: 0 }, 10_000)
+          const beside = besideRock(rock, from)
+          ship.nav.waypoint = beside
+          ship.nav.autopilot = 'go'
+          let closest = Infinity
+          const seconds = fly(ship, [rock], () => (closest = Math.min(closest, metresToRock(rock, ship.position))))
+          const endsM = metresToRock(rock, ship.position)
+          const what = `${radiusM} m rock ${seed}, trip ${trip + 1}: `
+          if (distance(ship.nav.waypoint, beside) > 1) wrong.push(`${what}the waypoint was moved`)
+          if (closest < 60) wrong.push(`${what}passed ${Math.round(closest)} m from it`)
+          if (endsM > 300) wrong.push(`${what}ended ${Math.round(endsM)} m from it`)
+          if (seconds > 200) wrong.push(`${what}took ${Math.round(seconds)} s`)
+        }
+      }
+    }
+    assert.deepEqual(wrong, [])
   })
 
   /** How far a ship goes past its waypoint on the way there. */
@@ -458,7 +598,7 @@ describe('the autopilot', () => {
 
   it('does not dodge a rock that it will stop in front of', () => {
     for (const radiusM of [300, 1000, 2000]) {
-      const rock: Rock = { id: 1, position: vec3(50, 0, -25_000), radiusM, seed: 3 }
+      const rock: Rock = { id: '1', position: vec3(50, 0, -25_000), radiusM, seed: 3 }
       const ship = newShip()
       const pastM = overshoot(ship, vec3(0, 0, -25_000 + closestTo(rock) + 5), [rock])
       assert.ok(pastM < 50, `${pastM} m past, in front of a ${radiusM} m rock`)
@@ -467,7 +607,7 @@ describe('the autopilot', () => {
   })
 
   it('moves the waypoint clear of a rock that is only found on the way', () => {
-    const rock: Rock = { id: 1, position: vec3(300, 0, -21_000), radiusM: 1000, seed: 3 }
+    const rock: Rock = { id: '1', position: vec3(300, 0, -21_000), radiusM: 1000, seed: 3 }
     const ship = newShip()
     ship.nav.waypoint = vec3(0, 0, -20_000)
     ship.nav.autopilot = 'go'
@@ -477,7 +617,7 @@ describe('the autopilot', () => {
     ship.nav.autopilot = 'go'
     let furthest = 0
     fly(ship, [rock], () => (furthest = Math.min(furthest, ship.position.z)))
-    assert.ok(distance(ship.nav.waypoint, rock.position) >= closestTo(rock))
+    assert.ok(distance(ship.nav.waypoint, rock.position) >= closestTo(rock, sub(ship.nav.waypoint, rock.position)))
     assert.ok(distance(ship.position, ship.nav.waypoint) < 150)
     assert.ok(furthest > -20_100, `went on to ${furthest}`)
   })
@@ -500,7 +640,7 @@ describe('the autopilot', () => {
     const late: number[] = []
     for (const beforeM of [1500, 2500, 3500]) {
       for (const lackingM of [30, 60]) {
-        const rock: Rock = { id: 1, position: vec3(0, 0, -25_000 + beforeM), radiusM: 500, seed: 3 }
+        const rock: Rock = { id: '1', position: vec3(0, 0, -25_000 + beforeM), radiusM: 500, seed: 3 }
         rock.position.x = closestTo(rock) - lackingM
         const ship = newShip()
         ship.nav.waypoint = vec3(0, 0, -25_000)
@@ -539,7 +679,7 @@ describe('the autopilot', () => {
   it('stops at the waypoint after a trip through the belt', () => {
     const late: string[] = []
     for (let seed = 1; seed <= 6; seed++) {
-      const { rocks } = createWorld(seed)
+      const rocks = rocksOf(createWorld(seed))
       const random = createRng(seed)
       const place = () =>
         vec3((random.next() - 0.5) * 30_000, (random.next() - 0.5) * 3000, (random.next() - 0.5) * 30_000)
@@ -575,11 +715,120 @@ describe('the autopilot', () => {
     }
   })
 
+  describe('with a change of plan on the way', () => {
+    /** Sets out for a place, and changes something once `ready`. Returns the time from then on. */
+    const change = (ready: (ship: Ship) => boolean, make: (ship: Ship) => void, first = vec3(0, 0, -25_000)) => {
+      const ship = newShip()
+      ship.nav.waypoint = first
+      ship.nav.autopilot = 'go'
+      while (!ready(ship)) {
+        runNavigation(ship, [])
+        stepShip(ship, DT, rng)
+      }
+      make(ship)
+      let [changes, before] = [0, ship.nav.phase]
+      const seconds = fly(ship, [], () => {
+        if (ship.nav.phase !== before) changes++
+        before = ship.nav.phase
+      })
+      const missM = distance(ship.position, ship.nav.waypoint)
+      assert.ok(missM < 150, `${missM} m away`)
+      return { seconds, changes }
+    }
+    const isBraking = (ship: Ship) => ship.nav.phase === 'braking' && ship.position.z < -16_000
+
+    it('goes on at speed when it gets a waypoint further away while it brakes', () => {
+      for (const further of [vec3(0, 0, -45_000), vec3(9000, 0, -40_000), vec3(0, 0, -29_000)]) {
+        const go = (ship: Ship) => (ship.nav.waypoint = further)
+        const { seconds } = change(isBraking, go)
+        const fresh = change(isBraking, (ship) => {
+          go(ship)
+          ship.nav.phase = 'idle'
+        })
+        const text = `${seconds.toFixed(0)} s, and ${fresh.seconds.toFixed(0)} s for a ship that wasn't braking`
+        assert.ok(seconds < fresh.seconds + 10, text)
+      }
+    })
+
+    it('settles on a lower top speed at once', () => {
+      for (const topSpeedMps of [150, 350, 500, 650]) {
+        const isFast = (ship: Ship) => ship.position.z < -20_000
+        const slower = (ship: Ship) => (ship.nav.settings.topSpeedMps = topSpeedMps)
+        const { changes } = change(isFast, slower, vec3(0, 0, -60_000))
+        assert.ok(changes <= 5, `changed its mind ${changes} times at ${topSpeedMps} m/s`)
+      }
+    })
+
+    it('straightens out once for a new waypoint, not over and over', () => {
+      for (const [aside, ahead] of [
+        [60_000, -30_000],
+        [40_000, -40_000],
+        [30_000, -80_000],
+        [60_000, 0],
+        [20_000, -60_000],
+      ]) {
+        const isFast = (ship: Ship) => ship.position.z < -5000
+        const { changes } = change(isFast, (ship) => (ship.nav.waypoint = vec3(aside, 0, ahead)))
+        assert.ok(changes <= 8, `changed its mind ${changes} times on the way to ${aside}, ${ahead}`)
+      }
+    })
+  })
+
   it('can simply bring the ship to a stop', () => {
     const ship = newShip(scale(normalize(vec3(1, 1, 1)), 250))
     ship.nav.autopilot = 'stop'
     const seconds = fly(ship)
     assert.ok(length(ship.velocity) < 0.5)
     assert.ok(seconds < 40, `took ${seconds} s`)
+  })
+})
+
+describe('fuel on a long trip', () => {
+  const tankUp = (ship: Ship, share: number) => {
+    for (const tank of componentsOf(ship, 'tank')) tank.state.propellantKg = tank.spec.capacityKg * share
+  }
+  const trip = (ship: Ship, rangeM: number) => {
+    ship.nav.waypoint = vec3(rangeM, 0, 0)
+    ship.nav.autopilot = 'go'
+    let fastest = 0
+    const seconds = fly(ship, [], () => (fastest = Math.max(fastest, length(ship.velocity))))
+    return { seconds, fastest }
+  }
+
+  it('leaves about half of it for the way back', () => {
+    for (const share of [1, 0.3]) {
+      const ship = newShip()
+      tankUp(ship, share)
+      const before = deltaVLeft(ship)
+      trip(ship, 400_000)
+      assert.ok(distance(ship.position, ship.nav.waypoint!) < 150, 'it got there')
+      const left = deltaVLeft(ship) / before
+      assert.ok(left > 0.4 && left < 0.62, `${left} left after starting with ${share}`)
+    }
+  })
+
+  it('goes no faster than it can stop from, whatever the player asks for', () => {
+    const ship = newShip()
+    tankUp(ship, 0.4)
+    ship.nav.settings = { ...ship.nav.settings, topSpeedMps: 5000 }
+    trip(ship, 400_000)
+    assert.ok(length(ship.velocity) < 1 && distance(ship.position, ship.nav.waypoint!) < 150)
+  })
+
+  it('uses the speed that the ship already has', () => {
+    const ship = newShip(vec3(1500, 0, 0))
+    const before = deltaVLeft(ship)
+    const { fastest } = trip(ship, 400_000)
+    assert.ok(fastest < 1600)
+    assert.ok(before - deltaVLeft(ship) < 1800, 'it only had to slow down')
+  })
+
+  it('makes no difference to a short one', () => {
+    const [full, plenty] = [1, 0.5].map((share) => {
+      const ship = newShip()
+      tankUp(ship, share)
+      return trip(ship, 5000).seconds
+    })
+    assert.ok(plenty < full, 'the lighter ship is there first')
   })
 })

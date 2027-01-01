@@ -5,7 +5,7 @@ import type { DamageEntry } from '../damage/integrity.ts'
 import { unrotate } from '../math/quat.ts'
 import { add, addScaled, dot, length, scale, sub, type Vec3 } from '../math/vec3.ts'
 import type { Battlefield } from '../sensors/runSensors.ts'
-import { designOf, type Ship, type TeamId } from '../ship.ts'
+import type { Ship, TeamId } from '../ship.ts'
 
 /** Something fired from a gun. It flies straight, because there is no air and hardly any gravity in the belt. */
 export interface Shell {
@@ -70,7 +70,7 @@ export function launch(
 ): void {
   const { spec, kind } = gun
   const velocity = add(ship.velocity, scale(direction, spec.muzzleVelocityMps))
-  const rockAfterS = secondsToImpact(rocks, origin, velocity) ?? Infinity
+  const rockAfterS = secondsToImpact(rocks, origin, velocity, spec.shellLastsS) ?? Infinity
   gunfire.shells.push({
     id: ++gunfire.shellCount,
     weapon: kind,
@@ -105,14 +105,14 @@ function hitsShip({ gunfire, ships, time, rng }: Fight, shell: Shell): boolean {
     shell.passed.push(ship.id)
     if (time + closestIn > shell.endsAt || time + closestIn < shell.firedAt) continue
     const closest = addScaled(offset, speed, closestIn)
-    if (length(closest) > length(designOf(ship).sizeM)) continue
+    if (length(closest) > ship.design.radiusM) continue
 
     const { spec, rounds } = shell
     const direction = scale(speed, 1 / length(speed))
     const report = applyHit(
       ship,
       {
-        from: unrotate(ship.orientation, addScaled(closest, direction, -100)),
+        from: unrotate(ship.orientation, addScaled(closest, direction, -2 * ship.design.radiusM)),
         direction: unrotate(ship.orientation, direction),
         energyJ: rounds * 0.5 * spec.roundKg * dot(speed, speed),
         burstJ: rounds * spec.burstJ,

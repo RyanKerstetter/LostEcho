@@ -10,11 +10,22 @@ const HIDES_BEHIND_M = 60
 const APART_M = 1500
 
 /** The place right behind a rock, as seen from `from`. */
-export const behind = (rock: Rock, from: Vec3): Vec3 =>
-  addScaled(rock.position, normalize(sub(rock.position, from)), closestTo(rock) + 10)
+export function behind(rock: Rock, from: Vec3): Vec3 {
+  const away = normalize(sub(rock.position, from))
+  return addScaled(rock.position, away, closestTo(rock, away) + 10)
+}
 
-/** Where a ship can best hold the hill: behind a rock on it, near the middle, and away from the others. */
-export function placeOnHill(near: Vec3, threat: Vec3, rocks: readonly Rock[], taken: readonly Vec3[]): Vec3 {
+/**
+ * Where a ship can best hold the hill: behind a rock on it, near the middle, and away from the others. One that shoots from far
+ * away needs a clear view instead.
+ */
+export function placeOnHill(
+  near: Vec3,
+  threat: Vec3,
+  rocks: readonly Rock[],
+  taken: readonly Vec3[],
+  needsView = false,
+): Vec3 {
   const { radiusM } = SETTINGS.hill
   const places = rocks.filter((rock) => rock.radiusM > HIDES_BEHIND_M).map((rock) => behind(rock, threat))
   // Without any rocks it has to stand in the open.
@@ -24,7 +35,8 @@ export function placeOnHill(near: Vec3, threat: Vec3, rocks: readonly Rock[], ta
   }
   const inside = places.filter(({ x, y, z }) => Math.hypot(x, z) < 0.9 * radiusM && Math.abs(y) < 0.9 * radiusM)
   const free = inside.filter((place) => taken.every((other) => distance(other, place) > APART_M))
-  const cost = (place: Vec3) => distance(place, near) + (blockingRock(rocks, threat, place) ? 0 : 6000)
+  const cost = (place: Vec3) =>
+    distance(place, near) + ((blockingRock(rocks, threat, place) !== null) === needsView ? 6000 : 0)
   return (free.length > 0 ? free : inside).reduce((a, b) => (cost(b) < cost(a) ? b : a))
 }
 

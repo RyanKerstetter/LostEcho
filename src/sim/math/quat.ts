@@ -68,6 +68,12 @@ export function between(a: Vec3, b: Vec3): Quat {
 const DEG = 180 / Math.PI
 
 /** Compass heading (0 is north, 90 is east) and angle above the belt, in degrees. */
+/** The orientation of a ship that points its nose along a direction with its top up. */
+export function lookAlong({ x, y, z }: Vec3): Quat {
+  const yaw = fromAxisAngle(UP, Math.atan2(-x, -z))
+  return multiply(yaw, fromAxisAngle(RIGHT, Math.atan2(y, Math.hypot(x, z))))
+}
+
 export function headingOf(direction: Vec3): { headingDeg: number; elevationDeg: number } {
   const d = normalize(direction)
   const headingDeg = (Math.atan2(d.x, -d.z) * DEG + 360) % 360

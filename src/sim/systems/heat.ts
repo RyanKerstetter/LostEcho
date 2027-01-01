@@ -1,9 +1,10 @@
 import { faultMultiplier, faultTotal, performance } from '../components/condition.ts'
-import { behaviourOf, type Component } from '../components/kinds.ts'
+import { behaviourOf, type Component, isGun } from '../components/kinds.ts'
 import { infraredShare, STEFAN_BOLTZMANN } from '../physics.ts'
 import { findComponent, type Ship } from '../ship.ts'
+import type { ShipDesign } from '../ships/designs.ts'
 import type { Vec3 } from '../math/vec3.ts'
-import { heatCapacityOf, pipeFor } from './coolant.ts'
+import { heatCapacityOf, pipeFor, switchPumps } from './coolant.ts'
 import { runPower } from './power.ts'
 
 /** Sunlight and warm rocks keep everything in the belt from cooling below this. */
@@ -50,6 +51,12 @@ export function heatFlow(ship: Pick<Ship, 'components'>, component: Component): 
  * out to space, where infrared sensors can see it. What the coolant doesn't take leaks into the hull, which glows too.
  */
 export function runHeat(ship: Ship, dt: number): void {
+  for (const [component, watts] of heatGains(ship))
+    component.temperatureK = Math.max(3, component.temperatureK + (watts * dt) / heatCapacityOf(component))
+}
+
+/** The heat that each component gains right now, less what it loses, in watts. */
+function heatGains(ship: Ship): Map<Component, number> {
   const gainedW = new Map<Component, number>()
   const gain = (component: Component, watts: number) => gainedW.set(component, (gainedW.get(component) ?? 0) + watts)
   const hull = findComponent(ship, 'hull')
@@ -60,22 +67,56 @@ export function runHeat(ship: Ship, dt: number): void {
     const tank = flow.toCoolantW !== 0 ? pipeFor(ship, component)?.tank : undefined
     if (tank) gain(tank, flow.toCoolantW)
   }
-  for (const [component, watts] of gainedW) {
-    component.temperatureK = Math.max(3, component.temperatureK + (watts * dt) / heatCapacityOf(component))
-  }
+  return gainedW
 }
 
-const settled = new Map<string, number[]>()
+/** How much more heat each component loses for every kelvin it gets warmer. */
+function heatLinks(ship: Ship): Map<Component, number> {
+  const links = new Map<Component, number>()
+  const link = (component: Component, wPerK: number) => links.set(component, (links.get(component) ?? 0) + wPerK)
+  const hull = findComponent(ship, 'hull')
+  for (const component of ship.components) {
+    const { coolantLinkWPerK, hullLinkWPerK } = component.spec.heat
+    link(component, hullLinkWPerK + (4 * radiatedW(component)) / component.temperatureK)
+    if (hull) link(hull, hullLinkWPerK)
+    const pipe = coolantLinkWPerK > 0 ? pipeFor(ship, component) : null
+    if (!pipe) continue
+    link(component, coolantLinkWPerK * pipe.flow)
+    link(pipe.tank, coolantLinkWPerK * pipe.flow)
+  }
+  return links
+}
 
-/** Gives a new ship the temperatures it would have after idling for a long time, so that it doesn't start the match cold. */
+const settled = new WeakMap<ShipDesign, number[]>()
+/** Nothing on a new ship is hotter than this share of its limit, so that a badly cooled one doesn't arrive broken. */
+const SAFE_START = 0.95
+
+/**
+ * Gives a new ship the temperatures it would have after idling for a long time, so that it doesn't arrive cold. How quickly
+ * something warms up makes no difference to where it ends, so this goes there in big steps instead of living through it.
+ */
 export function settleHeat(ship: Ship): void {
   let temperatures = settled.get(ship.design)
   if (!temperatures) {
     for (const component of ship.components) component.temperatureK = component.kind === 'hull' ? 285 : 330
+    switchPumps(ship)
     runPower(ship, 1)
-    for (let i = 0; i < 15_000; i++) runHeat(ship, 1)
-    temperatures = ship.components.map((component) => component.temperatureK)
+    for (let i = 0; i < 1000; i++) {
+      const links = heatLinks(ship)
+      let largest = 0
+      for (const [component, watts] of heatGains(ship)) {
+        const change = (0.7 * watts) / (links.get(component) || Infinity)
+        component.temperatureK = Math.max(3, component.temperatureK + change)
+        largest = Math.max(largest, Math.abs(change))
+      }
+      if (largest < 1e-4) break
+    }
+    temperatures = ship.components.map(({ temperatureK, spec }) =>
+      Math.min(temperatureK, SAFE_START * spec.heat.maxTempK),
+    )
     settled.set(ship.design, temperatures)
+    for (const component of ship.components)
+      if (component.kind === 'reactor') component.state.uraniumKg = component.spec.coreKg
   }
   ship.components.forEach((component, i) => (component.temperatureK = temperatures[i]))
 }
@@ -108,8 +149,7 @@ export function infraredSignature(ship: Pick<Ship, 'components'>, direction: Vec
       watts += surfaceW
     }
     // Muzzle flash lights up everything around the ship, so there is no hiding it.
-    if (component.kind === 'autocannon' || component.kind === 'ciws')
-      watts += component.state.roundsPerS * component.spec.flashJ
+    if (isGun(component)) watts += component.state.roundsPerS * component.spec.flashJ
   }
   return watts
 }

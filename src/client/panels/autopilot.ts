@@ -9,10 +9,10 @@ import { clockText, compassText, distanceText, heightText, percentText, speedTex
 import { nameOf } from '../ui/signals.ts'
 import { canBeReached, createAutopilotKey, createLockKey, hasWaypoint } from './orderKeys.ts'
 import type { Panel } from './panel.ts'
+import { createTrip } from './trip.ts'
 
 /** What each setting can be stepped through. */
 const STEPS = {
-  topSpeedMps: [50, 100, 150, 200, 300, 400, 500, 700, 1000, null],
   flybySpeedMps: [100, 150, 200, 300, 400, 500, 700, 1000],
   flybyDistanceM: [300, 500, 750, 1000, 1500, 2500],
   standoffM: [800, 1000, 1500, 2000, 3000, 4000],
@@ -55,7 +55,7 @@ export function createAutopilotPanel(game: Game): Panel {
     return createStepper(key('\u2212', move(-1)).element, key('+', move(1)).element)
   }
 
-  const topSpeed = stepper('topSpeedMps')
+  const trip = createTrip(game)
   const flybySpeed = stepper('flybySpeedMps')
   const flybyDistance = stepper('flybyDistanceM')
   const standoff = stepper('standoffM')
@@ -96,7 +96,8 @@ export function createAutopilotPanel(game: Game): Panel {
         'section',
         {},
         h('div', { class: 'title' }, h('h3', { text: 'WPT' }), waypoint, go.element),
-        h('div', { class: 'settings' }, setting('SPEED', topSpeed.element), stops.element),
+        trip.element,
+        h('div', { class: 'settings' }, trip.auto, stops.element),
       ),
       h(
         'section',
@@ -130,10 +131,10 @@ export function createAutopilotPanel(game: Game): Panel {
       setText(doing, `${AUTOPILOT_TEXT[nav.autopilot]}  ${PHASE_TEXT[nav.phase]}`.trim())
       setColor(doing, nav.autopilot === 'off' ? 'grey' : 'green')
 
-      setText(waypoint, nav.waypoint ? distanceText(distance(nav.waypoint, ship.position)) : 'NONE')
+      setText(waypoint, nav.waypoint ? distanceText(distance(ship.position, nav.waypoint)) : 'NONE')
       setColor(waypoint, nav.waypoint ? 'purple' : 'grey')
-      const { topSpeedMps, stopAtWaypoint, flybySpeedMps, flybyDistanceM, standoffM } = nav.settings
-      setText(topSpeed.value, topSpeedMps === null ? 'MAX' : speedText(topSpeedMps))
+      const { stopAtWaypoint, flybySpeedMps, flybyDistanceM, standoffM } = nav.settings
+      trip.update()
       stops.set({ text: stopAtWaypoint ? 'STOP THERE' : 'FLY THROUGH' })
       setText(flybySpeed.value, speedText(flybySpeedMps))
       setText(flybyDistance.value, distanceText(flybyDistanceM))
@@ -151,7 +152,7 @@ export function createAutopilotPanel(game: Game): Panel {
       facts.set('speed', known ? speedText(length(known.velocity)) : '--')
       facts.set('height', known ? heightText(known.position.y) : '--')
       const locked = now?.lock === 'locked'
-      facts.set('lock', now?.lock ?? '--', locked ? 'green' : 'white')
+      facts.set('lock', now?.lock ?? '--', locked ? 'green' : now?.lock === 'destroyed' ? 'red' : 'white')
       facts.set('hit', locked ? percentText(now.hitChance) : '--', locked ? 'green' : 'white')
       const compass = now?.direction && headingOf(now.direction)
       facts.set('direction', compass ? compassText(compass) : '--')

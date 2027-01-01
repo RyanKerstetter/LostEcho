@@ -1,7 +1,6 @@
+import type { GunKind } from '../../sim/components/kinds.ts'
 import { faultSpec } from '../../sim/components/faults.ts'
-import type { DamageEntry } from '../../sim/damage/integrity.ts'
-import { type DesignId, DESIGNS } from '../../sim/ships/designs.ts'
-import { type Game, type Report, WORTH_NAMING } from '../game.ts'
+import { type DamageNote, type Game, type Report, WORTH_NAMING } from '../game.ts'
 import { createCanvas } from '../ui/canvas.ts'
 import type { ColorName } from '../ui/colors.ts'
 import { h, setColor, setText } from '../ui/dom.ts'
@@ -11,16 +10,13 @@ import { nameOf } from '../ui/signals.ts'
 import type { Panel } from './panel.ts'
 
 const LINES = 12
-/** Every ship is of this design for now. */
-const DESIGN: DesignId = 'brawler'
+const WEAPONS: Record<GunKind, string> = { autocannon: 'GUN', ciws: 'CIWS', railgun: 'RAILGUN' }
 
 /** What a hit did, the worst first: 'RADAR LOST', 'GYROS -45%'. */
-export function describeDamage(damaged: readonly DamageEntry[]): string {
-  const { slots } = DESIGNS[DESIGN]
+export function describeDamage(damaged: readonly DamageNote[]): string {
   const words = [...damaged]
     .sort((a, b) => Number(b.destroyed) - Number(a.destroyed) || b.lost - a.lost)
-    .flatMap(({ slot, lost, destroyed, faults }) => {
-      const label = slots.find(({ id }) => id === slot)?.label ?? slot
+    .flatMap(({ label, lost, destroyed, faults }) => {
       if (destroyed) return [`${label} LOST`]
       const more = faults.length > 0 ? ` ${faultSpec(faults[0]).label}` : ''
       return lost >= WORTH_NAMING ? [`${label} \u2212${percentText(lost)}${more}`] : []
@@ -28,7 +24,10 @@ export function describeDamage(damaged: readonly DamageEntry[]): string {
   return words.length > 0 ? words.slice(0, 3).join(', ') : 'NO DAMAGE'
 }
 
-/** What your guns have done: a plan of the enemy ship with everything they broke, and a line for each hit. */
+/**
+ * What your guns have done: a plan of the enemy ship as it looks from outside, with everything they broke, and a line for each
+ * hit.
+ */
 export function createFeedbackPanel(game: Game): Panel {
   const plan = createCanvas('plan')
   const name = h('strong')
@@ -44,7 +43,7 @@ export function createFeedbackPanel(game: Game): Panel {
     if (targetId !== null && game.damageDone.has(targetId)) return targetId
     return game.reports[0]?.contactId ?? targetId
   }
-  const lossOf = (slot: string): number => game.damageDone.get(shownId() ?? '')?.get(slot) ?? 0
+  const lossOf = (slot: string): number => game.damageDone.get(shownId() ?? '')?.lost.get(slot) ?? 0
 
   return {
     element: h(
@@ -68,14 +67,22 @@ export function createFeedbackPanel(game: Game): Panel {
         if (!report) return
         setText(time, clockText(report.time))
         setText(who, report.name)
-        setText(what, `${report.weapon === 'ciws' ? 'CIWS' : 'GUN'}  ${describeDamage(report.damaged)}`)
+        setText(what, `${WEAPONS[report.weapon]}  ${describeDamage(report.damaged)}`)
         setColor(what, report.damaged.some(({ destroyed }) => destroyed) ? 'red' : 'white')
       })
     },
     draw() {
       const drawing = plan.begin()
       if (!drawing) return
-      drawPlan(drawing, DESIGNS[DESIGN], ({ id }) => {
+      const id = shownId() ?? ''
+      const damage = game.damageDone.get(id)
+      const design = damage?.design ?? game.seen.get(id)?.design
+      if (!design) return
+      const hidden = [...(damage?.parts.values() ?? [])].filter(
+        ({ slot }) => !design.slots.some(({ id }) => id === slot),
+      )
+      const parts = [...design.slots, ...hidden.map(({ slot, position, size }) => ({ id: slot, position, size }))]
+      drawPlan(drawing, design.hull, parts, (id) => {
         const lost = lossOf(id)
         return { color: colorOf(lost), strong: lost > 0.05, picked: false }
       })

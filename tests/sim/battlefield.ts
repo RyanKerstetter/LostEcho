@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import type { Rock } from '../../src/sim/belt.ts'
 import { applyCommand } from '../../src/sim/commands.ts'
+import { forGuns } from '../../src/sim/components/kinds.ts'
 import { createPicture, type TeamPicture, type Track } from '../../src/sim/computer/picture.ts'
 import { fromAxisAngle, UP } from '../../src/sim/math/quat.ts'
 import { moveOn } from '../../src/sim/math/motion.ts'
@@ -8,6 +9,7 @@ import { createRng } from '../../src/sim/math/rng.ts'
 import { distance, type Vec3, vec3 } from '../../src/sim/math/vec3.ts'
 import { type Battlefield, runSensors } from '../../src/sim/sensors/runSensors.ts'
 import { componentsOf, createShip, type Ship, type TeamId } from '../../src/sim/ship.ts'
+import { BRAWLER } from '../../src/sim/ships/brawler.ts'
 import { createWorld, stepWorld, type World } from '../../src/sim/world.ts'
 
 /** Ships and rocks to try things out on. */
@@ -19,16 +21,20 @@ export const facingEast = fromAxisAngle(UP, -Math.PI / 2)
 
 let nextId = 1
 export const ship = (team: TeamId, x: number, y: number, z: number, orientation?: Ship['orientation']): Ship =>
-  createShip({ id: nextId++, team, number: nextId, design: 'brawler', position: vec3(x, y, z), orientation })
-export const rock = (id: number, position: Vec3, radiusM = 1000): Rock => ({ id, position, radiusM, seed: 5 })
+  createShip({ id: nextId++, team, number: nextId, design: BRAWLER, position: vec3(x, y, z), orientation })
+export const rock = (id: number, position: Vec3, radiusM = 1000): Rock => ({
+  ...{ id: String(id), position, radiusM },
+  seed: 5,
+})
+export const rocksOf = ({ rocks }: Pick<Battlefield, 'rocks'>): Rock[] => [...rocks]
 
-export type TestField = Battlefield & { pictures: [TeamPicture, TeamPicture] }
-export const field = (ships: Ship[], rocks: Rock[] = [], seed = 42): TestField => ({
+export const field = (ships: Ship[], rocks: Rock[] = [], seed = 42): Battlefield => ({
+  seed,
   time: 0,
   rng: createRng(seed),
   ships,
   rocks,
-  pictures: [createPicture(0), createPicture(1)],
+  pictures: { 0: createPicture(0), 1: createPicture(1) },
 })
 
 /** Runs only the sensors and the computers, while every ship moves with its own steady acceleration. */
@@ -84,18 +90,18 @@ export function run(world: World, seconds: number, each?: () => void): void {
  */
 export function duel(rangeM: number, { rocks = [] as Rock[], seed = 1, sideOn = false, gunsOff = true } = {}) {
   const world = createWorld(seed)
-  const me = createShip({ id: 1, team: 0, number: 1, design: 'brawler', position: vec3(0, 0, 0) })
+  const me = createShip({ id: 1, team: 0, number: 1, design: BRAWLER, position: vec3(0, 0, 0) })
   const them = createShip({
     id: 2,
     team: 1,
     number: 1,
-    design: 'brawler',
+    design: BRAWLER,
     position: vec3(0, 0, -rangeM),
     orientation: sideOn ? fromAxisAngle(UP, Math.PI / 2) : facingSouth,
   })
   world.ships = [me, them]
   world.rocks = rocks
-  if (gunsOff) for (const each of world.ships) each.weaponsFree = { autocannon: false, ciws: false }
+  if (gunsOff) for (const each of world.ships) each.weaponsFree = forGuns(false)
   return { world, me, them }
 }
 

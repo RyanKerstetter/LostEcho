@@ -10,18 +10,19 @@ import {
   perpendicular,
   scale,
   type Vec3,
+  vec3,
 } from '../../sim/math/vec3.ts'
-import type { Rock } from '../../sim/belt.ts'
+import { rockName } from '../../sim/belt.ts'
 import type { Contact } from '../../sim/computer/contact.ts'
 import { SETTINGS } from '../../sim/settings.ts'
-import { componentsOf, type Ship } from '../../sim/ship.ts'
-import { closestTo } from '../../sim/systems/steering.ts'
+import { componentsOf, isStation, type Ship } from '../../sim/ship.ts'
 import type { Game } from '../game.ts'
+import { type KnownStation, stationsKnown } from '../stations.ts'
 import type { Target } from '../targeting.ts'
 import type { Drawing } from '../ui/canvas.ts'
 import { COLORS, fade } from '../ui/colors.ts'
 import { clockText, distanceText, headingText } from '../ui/format.ts'
-import { nameOf, SIGNAL_COLOR } from '../ui/signals.ts'
+import { nameOf, rockSizeOf, SIGNAL_COLOR } from '../ui/signals.ts'
 import { brackets, diamond } from '../ui/symbols.ts'
 import { flatten, type MapView, type Point, toScreen } from './mapView.ts'
 
@@ -31,51 +32,75 @@ export interface Layers {
   radio: boolean
   infrared: boolean
   rocks: boolean
+  /** Rocks less far across than this are left out. */
+  leastM: number
 }
 
 /** Something on the map that can be clicked. */
 export interface Spot extends Point {
+  /** A click this near to it counts. */
   radius: number
+  /** How large it is drawn, if a click anywhere on it is as good as one in the middle. */
+  size?: number
   position: Vec3 | null
   contactId?: string
   shipNumber?: number
-  rockId?: number
+  rockId?: string
+  /** A station that was only heard of (see stations.ts). */
+  stationKey?: string
+  /** The piloted ship itself. There is nothing to pick about it. */
+  isPiloted?: boolean
   /** The waypoint of the piloted ship, which can be dragged. */
   isWaypoint?: boolean
 }
 
-/** Directions are drawn this long: further than anything in the belt. */
-const BAND_LENGTH_M = 2.6 * SETTINGS.battleRadiusM
-const NARROWEST_BAND_RAD = 0.013
-const RING_STEPS_KM = [0.5, 1, 2, 5, 10, 20, 50, 100]
+/** A rock has to be this much nearer than a signal or a ship to be picked instead: there are so many rocks around them. */
+const ROCKS_STAND_BACK_PX = 6
 
-/** A little further from a rock than a waypoint must be. */
-const BESIDE_ROCK_M = 30
-
-/** A place next to a rock and level with it, on the side of a ship. From there it can be dragged round the rock. */
-export function besideRock(rock: Rock, ship: Vec3): Vec3 {
-  const towardsShip = normalize({ x: ship.x - rock.position.x, y: 0, z: ship.z - rock.position.z })
-  return addScaled(rock.position, towardsShip, closestTo(rock) + BESIDE_ROCK_M)
+/**
+ * What a click picks. The piloted ship and its waypoint are often right on top of a rock, and then the rock is meant. Only a drag
+ * takes hold of the waypoint.
+ */
+export function pickSpot(spots: readonly Spot[], { x, y }: Point, drags = false): Spot | null {
+  let best: Spot | null = null
+  let bestScore = Infinity
+  for (const spot of spots) {
+    if (spot.isPiloted || (spot.isWaypoint && !drags)) continue
+    const away = Math.hypot(spot.x - x, spot.y - y)
+    // Of two that lie on top of each other, the one whose middle is nearest.
+    const score = Math.max(0, away - (spot.size ?? 0)) + 0.01 * away + (spot.rockId ? ROCKS_STAND_BACK_PX : 0)
+    if (away <= spot.radius && score < bestScore) [best, bestScore] = [spot, score]
+  }
+  return best
 }
+
+/** Directions are drawn this long: further than anything a ship can notice. */
+const bandLengthM = (game: Game): number => (game.mode === 'battle' ? 2.6 * SETTINGS.battleRadiusM : 800_000)
+const NARROWEST_BAND_RAD = 0.013
+const RING_STEPS_KM = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000]
 
 /** Draws everything the team knows, from all of its ships together. Returns what can be clicked. */
 export function drawMap(drawing: Drawing, view: MapView, game: Game, layers: Layers, target: Target | null): Spot[] {
   const { ctx } = drawing
-  const now = game.time
   const spots: Spot[] = []
   const me = game.poseOf(game.piloted).position
 
-  drawEdge(ctx, view)
-  drawHill(drawing, view, game)
-  drawRings(drawing, view, me)
-  if (layers.rocks) drawRocks(ctx, view, game, spots)
+  if (game.mode === 'battle') drawEdge(ctx, view)
+  if (game.score) drawHill(drawing, view, game)
+  drawRings(drawing, view, me, game.mode !== 'battle')
+  if (layers.rocks) drawRocks(drawing, view, game, layers.leastM, spots)
 
   const contacts = [...game.contacts.values()].filter(({ signal }) => layers[signal])
   const isPicked = ({ id }: Contact) => id === game.selectedContact || id === target?.contact.id
-  for (const contact of contacts) drawBands(drawing, view, contact, layers, now, isPicked(contact), spots)
+  for (const contact of contacts) drawBands(drawing, view, game, contact, layers, isPicked(contact), spots)
+  const heard = new Set([...game.contacts.values()].map(({ bulletinId }) => `bulletin-${bulletinId}`))
+  for (const station of stationsKnown(game))
+    if (!station.own && !heard.has(station.key)) drawBulletin(drawing, view, station, spots)
   for (const contact of contacts) {
-    if (contact.guess !== 'ship') {
-      if (contact.guess !== 'rock' || layers.rocks) drawDot(ctx, view, contact, isPicked(contact), spots)
+    if (contact.station) drawStation(drawing, view, contact, isPicked(contact), spots)
+    else if (contact.guess !== 'ship') {
+      const isShown = isPicked(contact) || (rockSizeOf(contact)?.acrossM ?? Infinity) >= layers.leastM
+      if (isShown && (contact.guess !== 'rock' || layers.rocks)) drawDot(ctx, view, contact, isPicked(contact), spots)
     } else if (contact.lost) drawLost(drawing, view, contact, isPicked(contact), spots)
     else drawContact(drawing, view, game, contact, isPicked(contact), spots)
   }
@@ -99,11 +124,16 @@ function drawEdge(ctx: CanvasRenderingContext2D, view: MapView): void {
   ctx.strokeStyle = COLORS.line
   ellipse(ctx, view, toScreen(view, { x: 0, y: 0, z: 0 }), SETTINGS.battleRadiusM)
   ctx.fillStyle = COLORS.grey
+  drawCompass(ctx, view, vec3(0, 0, 0), SETTINGS.battleRadiusM)
+}
+
+/** Marks north, east, south and west around a circle on the map. */
+function drawCompass(ctx: CanvasRenderingContext2D, view: MapView, middle: Vec3, radiusM: number): void {
   ctx.textAlign = 'center'
   for (let heading = 0; heading < 360; heading += 90) {
     const angle = (heading * Math.PI) / 180
-    const out = SETTINGS.battleRadiusM + 11 * view.metresPerPixel
-    const point = toScreen(view, { x: Math.sin(angle) * out, y: 0, z: -Math.cos(angle) * out })
+    const out = radiusM + 11 * view.metresPerPixel
+    const point = toScreen(view, addScaled(middle, vec3(Math.sin(angle), 0, -Math.cos(angle)), out))
     ctx.fillText(headingText(heading), point.x, point.y)
   }
   ctx.textAlign = 'left'
@@ -126,8 +156,9 @@ function drawHill({ ctx, textSize }: Drawing, view: MapView, game: Game): void {
 }
 
 /** Range rings around the piloted ship. */
-function drawRings({ ctx, width, height, textSize }: Drawing, view: MapView, me: Vec3): void {
-  const step = RING_STEPS_KM.find((km) => (km * 1000) / view.metresPerPixel > Math.min(width, height) * 0.17) ?? 100
+function drawRings({ ctx, width, height, textSize }: Drawing, view: MapView, me: Vec3, compass: boolean): void {
+  const isRoomy = (km: number) => (km * 1000) / view.metresPerPixel > Math.min(width, height) * (compass ? 0.145 : 0.17)
+  const step = RING_STEPS_KM.find(isRoomy) ?? RING_STEPS_KM[RING_STEPS_KM.length - 1]
   const middle = toScreen(view, me)
   ctx.strokeStyle = fade(COLORS.green, 0.4)
   ctx.fillStyle = fade(COLORS.green, 0.85)
@@ -141,20 +172,59 @@ function drawRings({ ctx, width, height, textSize }: Drawing, view: MapView, me:
     )
   }
   ctx.setLineDash([])
+  if (compass) drawCompass(ctx, view, me, 3 * step * 1000)
 }
 
-function drawRocks(ctx: CanvasRenderingContext2D, view: MapView, game: Game, spots: Spot[]): void {
-  ctx.fillStyle = fade(COLORS.blue, 0.45)
-  ctx.strokeStyle = COLORS.blue
-  for (const rock of game.rocks.values()) {
+/** The smallest dot for a rock, and how near a click has to be. The largest rocks get a dot this many times as large. */
+const DOT_PX = 4.5
+const CLICK_PX = 12
+const LARGEST_DOT = 1.7
+/** Zoomed out, rocks are no further apart than this many metres, so their dots have to get smaller. */
+const CROWDED_M = 4600
+const SMALLEST_DOT_PX = 2
+
+const dotPx = ({ metresPerPixel }: MapView): number =>
+  Math.max(SMALLEST_DOT_PX, Math.min(DOT_PX, CROWDED_M / metresPerPixel))
+
+/** How large a rock is on the map. Most are far too small to be seen there, so they are drawn larger than they are. */
+function rockPx(view: MapView, radiusM: number): number {
+  const share = Math.max(0, Math.min(1, Math.log10(radiusM / 2) / 3))
+  return Math.max(dotPx(view) * (1 + (LARGEST_DOT - 1) * share), radiusM / view.metresPerPixel)
+}
+
+/** The rocks that were seen. Those that were saved, picked or are being mined have their names beside them. */
+function drawRocks(
+  { ctx, width, height, label }: Drawing,
+  view: MapView,
+  game: Game,
+  leastM: number,
+  spots: Spot[],
+): void {
+  const margin = 40
+  for (const rock of game.rocks) {
+    const mined = game.piloted.mining?.rockId === rock.id
+    const picked = rock.id === game.selectedRock
+    if (2 * rock.radiusM < leastM && !mined && !picked && !rock.saved) continue
     const point = toScreen(view, rock.position)
-    const radius = Math.max(2, rock.radiusM / view.metresPerPixel)
+    if (point.x < -margin || point.y < -margin || point.x > width + margin || point.y > height + margin) {
+      if (rock.radiusM < margin * view.metresPerPixel) continue
+    }
+    const color = mined || rock.saved ? COLORS.green : COLORS.blue
+    ctx.fillStyle = fade(color, 0.45)
+    ctx.strokeStyle = color
+    const radius = rockPx(view, rock.radiusM)
     ctx.beginPath()
     ctx.arc(point.x, point.y, radius, 0, 2 * Math.PI)
     ctx.fill()
     ctx.stroke()
-    if (rock.id === game.selectedRock) square(ctx, point, radius + 5, COLORS.white)
-    spots.push({ ...point, radius: radius + 3, position: rock.position, rockId: rock.id })
+    if (picked) square(ctx, point, radius + 5, COLORS.white)
+    if (mined) brackets(ctx, point.x, point.y, radius + 8, true)
+    if (game.mode !== 'battle' && (picked || mined || rock.saved)) {
+      ctx.fillStyle = picked ? COLORS.white : color
+      label(rockName(rock.id), point.x + radius + (picked || mined ? 12 : 5), point.y)
+    }
+    const reach = Math.max(CLICK_PX, radius + 3)
+    spots.push({ ...point, radius: reach, size: radius, position: rock.position, rockId: rock.id })
   }
 }
 
@@ -169,12 +239,14 @@ function square(ctx: CanvasRenderingContext2D, { x, y }: Point, half: number, co
 function drawBands(
   { ctx, width, height, textSize, label }: Drawing,
   view: MapView,
+  game: Game,
   contact: Contact,
   layers: Layers,
-  now: number,
   picked: boolean,
   spots: Spot[],
 ): void {
+  const now = game.time
+  const lengthM = bandLengthM(game)
   const pinnedDown = contact.fix !== null && now - contact.fix.time < 10
   for (const bearing of contact.bearings) {
     if (!layers[bearing.sensor] || (pinnedDown && !picked)) continue
@@ -182,7 +254,7 @@ function drawBands(
     const freshness = Math.max(0.15, 1 - (now - bearing.time) / 8)
     const start = toScreen(view, bearing.origin)
     const along = flatten(view, bearing.direction)
-    const reach = BAND_LENGTH_M / view.metresPerPixel
+    const reach = lengthM / view.metresPerPixel
     if (pinnedDown) {
       // The position is known, so the lines are only there to show where it came from.
       ctx.strokeStyle = fade(color, 0.6 * freshness)
@@ -199,6 +271,7 @@ function drawBands(
       bearing.origin,
       bearing.direction,
       Math.max(NARROWEST_BAND_RAD, 2 * bearing.errorRad),
+      lengthM,
     )
     ctx.beginPath()
     outline.forEach((point, i) => (i === 0 ? ctx.moveTo(point.x, point.y) : ctx.lineTo(point.x, point.y)))
@@ -232,11 +305,11 @@ function distanceToEdge(from: Point, along: Point, width: number, height: number
 }
 
 /** The outline of a cone as seen on the map: the smallest shape that holds its tip and its round far end. */
-function coneOutline(view: MapView, tip: Vec3, direction: Vec3, halfAngle: number): Point[] {
+function coneOutline(view: MapView, tip: Vec3, direction: Vec3, halfAngle: number, lengthM: number): Point[] {
   const sideways = perpendicular(direction)
   const upwards = normalize(cross(direction, sideways))
-  const middle = addScaled(tip, direction, BAND_LENGTH_M)
-  const radius = Math.tan(halfAngle) * BAND_LENGTH_M
+  const middle = addScaled(tip, direction, lengthM)
+  const radius = Math.tan(halfAngle) * lengthM
   const points = [toScreen(view, tip)]
   for (let i = 0; i < 20; i++) {
     const angle = (i / 20) * 2 * Math.PI
@@ -274,10 +347,10 @@ function drawDot(
   // Hollow, because the computer only thinks it is a rock. The ones a ship has seen for itself are filled in.
   ctx.strokeStyle = guess === 'rock' ? COLORS.blue : fade(COLORS.white, 0.6)
   ctx.beginPath()
-  ctx.arc(point.x, point.y, 2.5, 0, 2 * Math.PI)
+  ctx.arc(point.x, point.y, dotPx(view) * 0.9, 0, 2 * Math.PI)
   ctx.stroke()
   if (picked) square(ctx, point, 9, COLORS.white)
-  spots.push({ ...point, radius: 6, position: fix.position, contactId: id })
+  spots.push({ ...point, radius: CLICK_PX, position: fix.position, contactId: id })
 }
 
 /** A ship out of sight could be further from where it was last seen than this, but the circle would only fill the map. */
@@ -316,7 +389,8 @@ function drawContact(
   if (!fix) return
   const seen = game.seen.get(contact.id)
   const pose = seen && game.poseOf(seen)
-  const position = pose?.position ?? fix.position
+  const known = game.motionOf(contact)
+  const position = pose?.position ?? known?.position ?? fix.position
   const point = toScreen(view, position)
   const color = contact.wrecked ? COLORS.grey : SIGNAL_COLOR[contact.signal]
   ctx.globalAlpha = Math.max(0.4, 1 - (game.time - fix.time) / 90)
@@ -339,7 +413,7 @@ function drawContact(
 
   ctx.strokeStyle = ctx.fillStyle = color
   ctx.lineWidth = 1.5
-  const course = pose?.velocity ?? game.courseOf(contact.id)
+  const course = pose?.velocity ?? known?.velocity
   const courseKnown =
     pose || (contact.evidence.moved && fix.velocityErrorMps < COURSE_KNOWN * length(course ?? fix.velocity))
   if (course && courseKnown && length(course) > 5) drawVelocity(ctx, view, point, course)
@@ -349,6 +423,39 @@ function drawContact(
   if (picked) square(ctx, point, 9, color)
   ctx.globalAlpha = 1
   spots.push({ ...point, radius: 12, position, contactId: contact.id })
+}
+
+/** A station: a square with a cross in it. */
+function stationMark(ctx: CanvasRenderingContext2D, { x, y }: Point, half = 6): void {
+  ctx.strokeRect(Math.round(x - half) + 0.5, Math.round(y - half) + 0.5, 2 * half, 2 * half)
+  ctx.beginPath()
+  ctx.moveTo(x - half, y)
+  ctx.lineTo(x + half, y)
+  ctx.moveTo(x, y - half)
+  ctx.lineTo(x, y + half)
+  ctx.stroke()
+}
+
+/** A station that somebody can see or has heard from. It is always exactly where it was. */
+function drawStation({ ctx, label }: Drawing, view: MapView, contact: Contact, picked: boolean, spots: Spot[]): void {
+  const { fix } = contact
+  if (!fix) return
+  const point = toScreen(view, fix.position)
+  drawHeight(ctx, view, fix.position, COLORS.white)
+  ctx.strokeStyle = ctx.fillStyle = COLORS.white
+  stationMark(ctx, point)
+  if (picked) square(ctx, point, 11, COLORS.white)
+  label(nameOf(contact), point.x + (picked ? 16 : 11), point.y)
+  spots.push({ ...point, radius: 12, position: fix.position, contactId: contact.id })
+}
+
+/** A station that nobody has a signal of any more, only what it said. */
+function drawBulletin({ ctx, label }: Drawing, view: MapView, station: KnownStation, spots: Spot[]): void {
+  const point = toScreen(view, station.position)
+  ctx.strokeStyle = ctx.fillStyle = COLORS.grey
+  stationMark(ctx, point)
+  label(station.name, point.x + 11, point.y)
+  spots.push({ ...point, radius: 12, position: station.position, stationKey: station.key })
 }
 
 /** When the map is tilted, a line down (or up) to the middle of the belt shows how high something is. */
@@ -398,10 +505,11 @@ function drawRoute({ ctx, label }: Drawing, view: MapView, game: Game, ship: Shi
 /** The narrow beam of a lock radar, in yellow like everything else that can be heard as radar. */
 function drawLockBeam(ctx: CanvasRenderingContext2D, view: MapView, game: Game, ship: Ship): void {
   const radar = componentsOf(ship, 'lockRadar').find(({ state, energized }) => state.on && energized)
-  const fix = ship.targetId === null ? null : game.contacts.get(ship.targetId)?.fix
-  if (!radar || !fix || ship.destroyed) return
+  const contact = ship.targetId === null ? undefined : game.contacts.get(ship.targetId)
+  const known = contact && game.motionOf(contact)
+  if (!radar || !known || ship.destroyed) return
   const from = toScreen(view, game.poseOf(ship).position)
-  const to = toScreen(view, fix.position)
+  const to = toScreen(view, known.position)
   const away = Math.hypot(to.x - from.x, to.y - from.y)
   if (away < 1) return
   const half = Math.max(2, away * Math.tan(radar.spec.beamRad)) / away
@@ -425,11 +533,8 @@ function drawTarget({ ctx, textSize, label }: Drawing, view: MapView, game: Game
   const { contact, motion, lock, intercept } = target
   if (!motion || !contact.fix) return
   const locked = lock === 'locked'
-  const exact = locked || game.seen.has(contact.id)
-  const now = toScreen(
-    view,
-    exact ? motion.position : contact.lost && contact.seenAt ? contact.seenAt : contact.fix.position,
-  )
+  const isLost = contact.lost && !locked && !game.seen.has(contact.id)
+  const now = toScreen(view, isLost && contact.seenAt ? contact.seenAt : motion.position)
   ctx.strokeStyle = contact.wrecked ? COLORS.grey : COLORS.white
   ctx.lineWidth = 1.5
   brackets(ctx, now.x, now.y, 11, locked)
@@ -491,6 +596,24 @@ function drawShip({ ctx, textSize, label }: Drawing, view: MapView, game: Game, 
     ctx.lineTo(point.x - 5, point.y + 5)
     ctx.stroke()
   } else {
+    if (isStation(ship)) stationMark(ctx, point)
+    else drawArrow()
+    if (
+      componentsOf(ship, 'radar').some(
+        ({ state, energized }) => (state.transmitting || state.broadcasting) && energized,
+      )
+    ) {
+      // Waves going out, so that you never forget who is giving themselves away.
+      for (const offset of [0, 0.5]) {
+        const phase = (game.time / 1.6 + offset) % 1
+        ctx.strokeStyle = fade(COLORS.yellow, 1 - phase)
+        ctx.beginPath()
+        ctx.arc(point.x, point.y, 9 + phase * 16, 0, 2 * Math.PI)
+        ctx.stroke()
+      }
+    }
+  }
+  function drawArrow() {
     ctx.lineWidth = 1.5
     if (length(pose.velocity) > 5) drawVelocity(ctx, view, point, pose.velocity)
     const ahead = flatten(view, rotate(pose.orientation, FORWARD))
@@ -512,18 +635,9 @@ function drawShip({ ctx, textSize, label }: Drawing, view: MapView, game: Game, 
     ctx.stroke()
     ctx.restore()
     ctx.lineWidth = 1
-    if (componentsOf(ship, 'radar').some((radar) => radar.state.transmitting && radar.energized)) {
-      // Waves going out, so that you never forget who is giving themselves away.
-      for (const offset of [0, 0.5]) {
-        const phase = (game.time / 1.6 + offset) % 1
-        ctx.strokeStyle = fade(COLORS.yellow, 1 - phase)
-        ctx.beginPath()
-        ctx.arc(point.x, point.y, 9 + phase * 16, 0, 2 * Math.PI)
-        ctx.stroke()
-      }
-    }
   }
   ctx.fillStyle = piloted ? COLORS.white : color
-  label(String(ship.number), point.x + 9, point.y + textSize)
-  spots.push({ ...point, radius: 12, position: pose.position, shipNumber: ship.number })
+  if (isStation(ship)) label(ship.design.label, point.x + 11, point.y)
+  else label(String(ship.number), point.x + 9, point.y + textSize)
+  spots.push({ ...point, radius: 12, position: pose.position, shipNumber: ship.number, isPiloted: piloted })
 }

@@ -21,3 +21,18 @@ export function createLabels(ctx: CanvasRenderingContext2D, textSize: number): L
     return free
   }
 }
+
+const GAP_PX = 5
+
+/** Of names that belong right where they are, those that have room. The first ones go first. `x` is their middle. */
+export function withRoom<T extends { x: number; y: number; width: number }>(names: readonly T[], height: number): T[] {
+  const written: T[] = []
+  for (const name of names) {
+    const isCovered = written.some(
+      ({ x, y, width }) =>
+        Math.abs(x - name.x) < (width + name.width) / 2 + GAP_PX - 1 && Math.abs(y - name.y) < height,
+    )
+    if (!isCovered) written.push(name)
+  }
+  return written
+}

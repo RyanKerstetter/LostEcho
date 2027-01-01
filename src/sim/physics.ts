@@ -5,6 +5,8 @@ export const G0 = 9.80665
 export const SPEED_OF_LIGHT = 299_792_458
 export const STEFAN_BOLTZMANN = 5.670374e-8
 export const BOLTZMANN = 1.380649e-23
+/** Sunlight in the middle of the asteroid belt, 2.7 times as far from the sun as Earth: a seventh of what falls there. */
+export const SUNLIGHT_W_PER_M2 = 187
 
 /** Share of a hot object's glow at wavelengths shorter than `microns` (the integral of Planck's law). */
 function shareBelow(microns: number, temperatureK: number): number {

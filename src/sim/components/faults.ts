@@ -1,4 +1,4 @@
-import type { ComponentKind } from './kinds.ts'
+import { type ComponentKind, GUN_KINDS } from './kinds.ts'
 
 /**
  * Things that can go wrong inside a damaged component. A hit that hurts a component may also give it faults, and each fault
@@ -21,7 +21,7 @@ export interface FaultEffects {
 
   /** What a tank loses each second. */
   leakKgPerS: number
-  /** Coolant that sprays out of the component's pipe each second. */
+  /** Coolant that sprays out of the component's pipe each second. It comes out of the line in `leaksFrom`. */
   pipeLeakKgPerS: number
   /** Electricity wasted while the component is switched on. */
   wastedPowerW: number
@@ -39,9 +39,14 @@ const electrical: ComponentKind[] = [
   'lockRadar',
   'passiveRadar',
   'infrared',
+  'spectrometer',
+  'miningLaser',
   'gyro',
   'battery',
   'coolant',
+  'dock',
+  'refinery',
+  'assembler',
 ]
 
 export const FAULTS = {
@@ -53,10 +58,24 @@ export const FAULTS = {
   },
   'coolant-leak': {
     label: 'COOLANT LEAK',
-    kinds: ['reactor', 'radar', 'lockRadar', 'radiator', 'computer', 'battery', 'gyro', 'autocannon', 'ciws'],
+    kinds: [
+      'reactor',
+      'radar',
+      'lockRadar',
+      'radiator',
+      'computer',
+      'battery',
+      'gyro',
+      ...GUN_KINDS,
+      'spectrometer',
+      'miningLaser',
+      'refinery',
+      'assembler',
+    ],
     chance: 0.4,
     effects: { pipeLeakKgPerS: 0.3 },
   },
+  'stuck-valves': { label: 'VALVES STUCK', kinds: ['regulator'], chance: 0.6, effects: {} },
   'water-leak': { label: 'WATER LEAK', kinds: ['coolant'], chance: 0.9, effects: { leakKgPerS: 1.5 } },
   'damaged-pump': { label: 'PUMP DAMAGED', kinds: ['coolant'], chance: 0.6, effects: { output: 0.5 } },
   'jammed-control-rods': {
@@ -71,7 +90,7 @@ export const FAULTS = {
     chance: 0.5,
     effects: { fireW: 250_000, decayPerS: 0.006 },
   },
-  'torn-panel': { label: 'PANEL TORN', kinds: ['radiator'], chance: 0.8, effects: { output: 0.5 } },
+  'torn-panel': { label: 'PANEL TORN', kinds: ['radiator', 'solarPanel'], chance: 0.8, effects: { output: 0.5 } },
   'valve-stuck-open': {
     label: 'VALVE STUCK OPEN',
     kinds: ['thruster'],
@@ -112,7 +131,7 @@ export const FAULTS = {
   },
   'jammed-feed': {
     label: 'FEED JAMMED',
-    kinds: ['autocannon', 'ciws'],
+    kinds: [...GUN_KINDS],
     chance: 0.5,
     effects: { output: 0 },
   },
