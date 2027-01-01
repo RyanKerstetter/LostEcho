@@ -48,6 +48,19 @@ export function createSureKey(text: string, isRisky: () => boolean, onSure: () =
   return item
 }
 
+/** A key that lets the player pick a file. */
+export function createFileKey(text: string, onPick: (file: File) => void): HTMLElement {
+  const input = h('input')
+  Object.assign(input, { type: 'file', accept: '.json,application/json', hidden: true })
+  input.setAttribute('aria-label', text.toLowerCase())
+  input.addEventListener('change', () => {
+    const file = input.files?.[0]
+    // Without this, picking the same file again would do nothing.
+    if (file) void Promise.resolve(onPick(file)).finally(() => (input.value = ''))
+  })
+  return h('span', {}, key(text, () => input.click()).element, input)
+}
+
 export interface Option {
   value: string
   text: string

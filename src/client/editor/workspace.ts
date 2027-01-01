@@ -1,7 +1,7 @@
 import { LONGEST_NAME } from '../../sim/reading.ts'
 import type { Blueprint, Config, Hull, Layout } from '../../sim/ships/blueprint.ts'
 import { defaultConfig, fitConfig } from '../../sim/ships/config.ts'
-import { freeName, readBlueprint, readConfig, readHull, readLayout } from '../../sim/ships/read.ts'
+import { freeName, readBlueprint, readConfig, readDesigns, readHull, readLayout } from '../../sim/ships/read.ts'
 import { type Account, isSame } from '../account.ts'
 import { emptyHull } from './hullEdit.ts'
 import { EMPTY_LAYOUT } from './layoutEdit.ts'
@@ -19,6 +19,9 @@ interface Moment {
 type Memory = Pick<Storage, 'getItem' | 'setItem'>
 const DRAFT = 'design'
 const MOST_STEPS = 200
+
+/** The server saves this many ships at once, and no more. */
+const MOST_TAKEN = 20
 
 const PROBLEM_TEXT = { public: 'NOT YOURS', full: 'TOO MANY', disk: 'DISK FULL' }
 
@@ -135,12 +138,38 @@ export class Workspace {
     return null
   }
 
+  /**
+   * Saves the ships of a file as the player's own. They get new ids, so that they never take the place of others. A single one opens
+   * too, unless that would lose something. Returns what went wrong, or null.
+   */
+  take(text: string): string | null {
+    const { ships, unread } = readDesigns(parsed(text), this.account.shared)
+    if (ships.length === 0) return 'CAN’T READ'
+    if (ships.length > MOST_TAKEN) return 'TOO MANY'
+    const names = this.takenNames()
+    const taken = ships.map((ship) => {
+      const name = freeName([ship.name], names)
+      names.add(name.toUpperCase())
+      return { ...this.fitted(ship), id: this.newId(), name }
+    })
+    const { isAtRisk } = this
+    for (const ship of taken) this.account.save(ship)
+    this.version++
+    if (Object.values(unread).some((items) => items.length > 0)) return 'NOT ALL READ'
+    if (taken.length === 1 && !isAtRisk) this.goTo({ stage: this.stage, ship: taken[0] })
+    return null
+  }
+
+  private takenNames(): Set<string> {
+    const { mine, shared } = this.account
+    return new Set([...mine, ...shared].map((ship) => ship.name.toUpperCase()))
+  }
+
   /** Makes this a new ship. What was done before was done to the copy too, or undoing it would bring the original back. */
   private copy(wanted: string): void {
     const old = this.ship
     const id = this.newId()
-    const { mine, shared } = this.account
-    const name = freeName([wanted], new Set([...mine, ...shared].map((ship) => ship.name.toUpperCase())))
+    const name = freeName([wanted], this.takenNames())
     const renew = ({ stage, ship }: Moment): Moment => ({
       stage,
       ship: ship.id === old.id ? { ...ship, id, name: ship.name === old.name ? name : ship.name } : ship,
@@ -206,6 +235,14 @@ export class Workspace {
 }
 const NAMELESS = '-'
 const shortened = (name: string): string => name.trim().slice(0, LONGEST_NAME)
+
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
 
 /** A draft from when the three parts of a ship were saved one by one. */
 type OldDraft = { [K in Stage]?: { id: string; name: string } | null }

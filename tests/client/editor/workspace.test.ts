@@ -4,10 +4,12 @@ import { Account } from '../../../src/client/account.ts'
 import { fillBox } from '../../../src/client/editor/hullEdit.ts'
 import { Workspace } from '../../../src/client/editor/workspace.ts'
 import type { ClientMessage } from '../../../src/net/protocol.ts'
-import { type Hull, tilesOf } from '../../../src/sim/ships/blueprint.ts'
+import { type Blueprint, type Hull, tilesOf } from '../../../src/sim/ships/blueprint.ts'
 import { BRAWLER_PLANS } from '../../../src/sim/ships/brawler.ts'
 import { shipProblems } from '../../../src/sim/ships/checks.ts'
+import { designFile } from '../../../src/sim/ships/read.ts'
 import { smallConfig, smallHull, smallLayout, smallShip } from '../../sim/blueprints.ts'
+import { OUTPOST } from '../../sim/stations.ts'
 
 const more = (hull: Hull) => fillBox(hull, { min: [0, 2, 0], size: [1, 1, 1] }, null)
 
@@ -188,6 +190,74 @@ describe('saved ships', () => {
       account.mine.map(({ name }) => name),
       ['DART', 'DART 2', 'lance', 'DART 3'],
     )
+  })
+})
+
+describe('a ship file from somebody else', () => {
+  const fileOf = (...ships: Blueprint[]) => JSON.stringify(designFile(ships))
+  const names = ({ mine }: Account) => mine.map(({ name }) => name)
+
+  it('becomes a ship of the player’s own, which is saved and opens', () => {
+    const { work, account } = open({ mine: [] })
+    assert.equal(work.take(fileOf(smallShip)), null)
+    assert.deepEqual(account.mine, [{ ...smallShip, id: 'ship-new-2' }])
+    assert.deepEqual([work.ship.id, work.isSaved], ['ship-new-2', true])
+  })
+
+  it('never takes the place of a ship that is there, even with the same id and name', () => {
+    const { work, account } = open()
+    work.take(fileOf({ ...smallShip, hull: more(smallHull) }))
+    work.take(fileOf(BRAWLER_PLANS))
+    assert.deepEqual(names(account), ['DART', 'DART 2', 'BRAWLER 2'])
+    assert.deepEqual(account.mine[0], smallShip)
+    assert.ok(account.mine.every(({ id }) => !account.isPublic(id)))
+  })
+
+  it('can have several ships, which join the list', () => {
+    const { work, account } = open({ mine: [] })
+    const before = work.ship
+    assert.equal(work.take(fileOf(smallShip, smallShip, OUTPOST)), null)
+    assert.deepEqual(names(account), ['DART', 'DART 2', 'OUTPOST'])
+    assert.equal(work.ship, before)
+  })
+
+  it('leaves work that isn’t saved open', () => {
+    const { work, account } = open({ mine: [] })
+    work.change({ hull: smallHull })
+    const before = work.ship
+    assert.equal(work.take(fileOf(smallShip)), null)
+    assert.deepEqual([work.ship, names(account)], [before, ['DART']])
+  })
+
+  it('can be from the first version', () => {
+    const { work, account } = open({ mine: [] })
+    const old = {
+      version: 1,
+      hulls: [{ id: 'h', name: 'OLD ONE', ...smallHull }],
+      layouts: [{ id: 'l', name: 'L', hullId: 'h', ...smallLayout }],
+      configs: [{ id: 'c', name: 'C', layoutId: 'l', ...smallConfig }],
+    }
+    assert.equal(work.take(JSON.stringify(old)), null)
+    assert.deepEqual(names(account), ['OLD ONE'])
+  })
+
+  it('is refused if there is no ship in it', () => {
+    const { work, account } = open()
+    for (const text of ['', 'hello', '{', 'null', '[]', '{"ships":3}', '{"version":2,"ships":[]}', '{"ships":[{}]}'])
+      assert.equal(work.take(text), 'CAN’T READ', text)
+    assert.deepEqual(names(account), ['DART'])
+  })
+
+  it('gives what can be read, and says if that wasn’t all', () => {
+    const { work, account } = open({ mine: [] })
+    assert.equal(work.take(JSON.stringify({ version: 2, ships: [smallShip, { id: 'x' }] })), 'NOT ALL READ')
+    assert.deepEqual(names(account), ['DART'])
+  })
+
+  it('is refused if it has more ships than the server saves at once', () => {
+    const { work, account } = open({ mine: [] })
+    assert.equal(work.take(fileOf(...Array<Blueprint>(21).fill(smallShip))), 'TOO MANY')
+    assert.deepEqual(account.mine, [])
   })
 })
 

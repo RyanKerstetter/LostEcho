@@ -2,10 +2,13 @@ import type { Blueprint } from '../../sim/ships/blueprint.ts'
 import { designFile } from '../../sim/ships/read.ts'
 import type { Account } from '../account.ts'
 import { h, key } from '../ui/dom.ts'
-import { createFiller, createSureKey } from './widgets.ts'
+import { createFileKey, createFiller, createSureKey } from './widgets.ts'
 import type { Workspace } from './workspace.ts'
 
 /** The page with every saved ship and station. */
+
+/** In bytes. An account can't hold more than this. */
+const LARGEST_FILE = 4_000_000
 
 export interface ListedDesign {
   id: string
@@ -23,8 +26,15 @@ export function listDesigns({ mine, shared }: Pick<Account, 'mine' | 'shared'>):
 }
 
 export function createOpenPage(account: Account, work: Workspace, close: () => void) {
-  const element = h('div', { class: 'saved-designs' })
-  const fill = createFiller(element)
+  const list = h('ul')
+  const fill = createFiller(list)
+  const problem = h('output', { color: 'red' })
+  const choose = createFileKey('IMPORT', async (file) => {
+    const before = work.ship
+    problem.textContent = work.take(file.size > LARGEST_FILE ? '' : await file.text())
+    if (work.ship !== before) close()
+  })
+  const element = h('div', { class: 'saved-designs' }, h('div', { class: 'group' }, choose, problem), list)
   const row = ({ id, name, station, isPublic }: ListedDesign): HTMLElement => {
     const open = createSureKey(
       name,
@@ -53,12 +63,13 @@ export function createOpenPage(account: Account, work: Workspace, close: () => v
   }
   return {
     element,
-    update: (): void =>
-      fill(`${account.version} ${work.version}`, () => [h('ul', {}, ...listDesigns(account).map(row))]),
+    /** Forgets what went wrong the last time. */
+    start: (): void => void (problem.textContent = ''),
+    update: (): void => fill(`${account.version} ${work.version}`, () => listDesigns(account).map(row)),
   }
 }
 
-/** Gives the player a file with a ship, of the kind that goes into the public-ships folder. */
+/** Gives the player a file with a ship, which IMPORT reads, and which can go into the public-ships folder. */
 function exportShip(account: Account, id: string): void {
   const ship = account.find(id)
   if (!ship) return

@@ -124,6 +124,7 @@ export function createEditorPanel(game: Game): Panel {
 
   const showPage = (next: typeof page) => {
     page = next
+    if (page === 'open') openPage.start()
     if (page === 'keys') keyPage.replaceChildren(createKeyList(work.stage))
     shown = ''
   }

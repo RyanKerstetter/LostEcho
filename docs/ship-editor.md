@@ -161,6 +161,7 @@ START has the rest: radiators in or out, guns on or off and from how far they fi
 
 - **SAVE** saves the whole ship. **SAVE AS** makes a copy under another name. **NEW SHIP** and **NEW STATION** start from nothing.
 - **OPEN** lists all your ships and stations, and the public ones. **×** deletes one.
+- **EXPORT** gives you a file with a ship, for example to send to a friend. **IMPORT**, at the top of OPEN, takes in such a file: the ship is saved as your own and opens. It never replaces a ship that you have. If its name is taken, it gets a number. If you have unsaved work, that stays open and the new ship is in the list.
 - You can save a ship that isn't finished. It can't be spawned until nothing is red and everything in the checklist is ticked. Ships that are already flying stay as they were.
 - What you haven't saved yet is kept in your browser, so reloading the page doesn't lose it.
 
